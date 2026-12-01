@@ -1,0 +1,35 @@
+#pragma code_page(65001)
+#include "launcher-version.h"
+
+// Windows Explorer displays the lowest-numbered icon resource.
+1 ICON "lcl-logo-main.ico"
+2 ICON "lcl-logo.ico"
+
+LANGUAGE 0x04, 0x02 // Chinese (Simplified, China)
+
+1 VERSIONINFO
+FILEVERSION LCL_VERSION_NUM
+PRODUCTVERSION LCL_VERSION_NUM
+FILEOS 0x00040004L // VOS_NT_WINDOWS32
+FILETYPE 0x00000001L // VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "Comments", "看来是个高手"
+            VALUE "CompanyName", "AkibaCat"
+            VALUE "FileDescription", "轻巧方块启动器"
+            VALUE "FileVersion", LCL_FILE_VERSION
+            VALUE "InternalName", "LightCraftLauncher"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Light Craft Launcher contributors"
+            VALUE "OriginalFilename", "Light Craft Launcher.exe"
+            VALUE "ProductName", "Light Craft Launcher"
+            VALUE "ProductVersion", LCL_PRODUCT_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 257.744">
+  <defs>
+    <style>
+      .cls-1{fill:none}
+      .cls-2{fill:#ffffff}
+    </style>
+    <filter id="filter-1" filterUnits="userSpaceOnUse" x="32.327" y="-2" width="191.346" height="261.744" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="12.5"/><feOffset dx="0" dy="0" result="shadow"/><feFlood flood-color="#ffffff" flood-opacity="0.75"/><feComposite in2="shadow" operator="in" result="paint"/><feMerge><feMergeNode in="paint"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <title>Asset 3</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <rect x="0" y="0.872" width="256" height="256" class="cls-1"/>
+    <g filter="url(#filter-1)">
+      <g>
+        <polygon points="71.827,38.244 71.827,37.5 184.173,37.5 184.173,38.244 184.173,75.5 184.173,144.244 146.173,144.244 146.173,75.5 109.827,75.5 71.827,75.5" class="cls-2"/>
+        <polygon points="71.827,182.244 71.827,113.5 109.827,113.5 109.827,182.244 146.173,182.244 184.173,182.244 184.173,220.244 146.173,220.244 109.827,220.244 71.827,220.244" class="cls-2"/>
+      </g>
+    </g>
+  </g>
+</svg>

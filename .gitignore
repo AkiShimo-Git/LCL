@@ -1,0 +1,42 @@
+# Build and release output
+/target/
+/dist/
+/release/
+/Light Craft Launcher.exe
+/Light Craft Launcher x86.exe
+/LightCraftLauncher.exe
+/LightCraftLauncher.pdb
+
+# Local launcher and Minecraft data
+/.minecraft/
+/LCL/
+/LCL.cfg
+/logs/
+/crash-reports/
+/.lcl-migration*
+/microsoft-session.dat
+/.microsoft-session-*.tmp
+
+# Local environment and signing keys
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pfx
+*.p12
+*.pvk
+*.key
+
+# Editor, OS and temporary files
+/.idea/
+/.vscode/
+/.vs/
+Thumbs.db
+[Dd]esktop.ini
+.DS_Store
+*.log
+*.tmp
+*.part
+*.swp
+*.bak
+*~

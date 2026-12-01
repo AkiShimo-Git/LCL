@@ -1,0 +1,214 @@
+# LCL 自行整理的中文显示名和搜索别名，项目 ID 来自 Modrinth API。
+# 种类	Modrinth ID	中文显示名	搜索别名（以 | 分隔）
+mod	AANobbMI	钠	钠优化
+mod	gvQqBUqZ	锂	锂优化
+mod	hEOCdOgW	磷	磷优化
+mod	PtjYWJkn	钠扩展	钠附加|钠扩展设置
+mod	Bh37bMuy	钠选项界面	钠设置|钠视频设置
+mod	4ZqxOvjD	铷	铷优化
+mod	sk9rgfiA	铷优化增强	铷扩展
+mod	Orvt0mRa	铟	铟渲染兼容
+mod	YL57xq9U	Iris 光影	光影加载|光影加载器|鸢尾花
+mod	GchcoXML	Oculus 光影	光影加载|光影加载器
+mod	u6dRKJwZ	JEI 物品与配方查询	物品管理器|物品栏查询|物品查询|合成配方|配方查看器
+mod	nfn13YXA	REI 物品与配方查询	物品管理器|物品查询|合成配方|配方查看器
+mod	fRiHVvU7	EMI 物品与配方查询	物品管理器|物品查询|合成配方|配方查看器
+mod	nvQzSEkH	玉	Jade|方块信息|方块显示|实体信息
+mod	6AQIaxuO	方块信息提示	方块显示|实体信息
+mod	Eyw0UxEx	探针	方块信息|方块显示|实体信息
+mod	EsAfCjCV	苹果皮	饱食度|食物信息
+mod	kkmrDlKT	TerraBlender 群系兼容库	生物群系|地形兼容
+mod	lhGA9TYQ	Architectury 跨加载器 API	架构 API|通用前置
+mod	P7dR8mSH	Fabric API	织物 API|Fabric 前置
+mod	ohNO6lps	Forge 配置接口移植	配置前置
+mod	Ha28R6CL	Fabric Kotlin 语言支持	Kotlin 前置|Kotlin 支持
+mod	9s6osm5g	布料配置库	布料配置|配置前置
+mod	1eAoo2KR	YACL 配置库	配置前置
+mod	mOgUt4GM	模组菜单	模组列表|模组设置
+mod	QAGBst4M	拼图前置库	拼图前置
+mod	e0M1UDsY	通用前置库	Collective|集体前置
+mod	MBAkmtvl	Balm 公共前置库	香膏
+mod	ccKDOlHs	oωo 前置库	owo
+mod	8BmcQJ2H	壁虎动画库	壁虎库|壁虎动画
+mod	fQEb0iXm	氪	网络优化
+mod	uXXizFIs	铁氧体核心	铁素体核心|内存优化
+mod	nmDcB62a	现代化修复	现代修复|启动优化|性能优化
+mod	5ZwdcRci	即时加速	立即加速|界面渲染优化|渲染优化
+mod	NNAgCjsB	实体剔除	实体消隐|实体遮挡剔除|性能优化
+mod	51shyZVL	更多剔除	方块面剔除|性能优化
+mod	LQ3K71Q1	动态帧率	动态 FPS|后台降帧|帧数优化
+mod	VSNURh3q	并行区块生成优化	区块线程优化|多线程区块|区块优化
+mod	hasdd01q	噪声生成优化分支	Noisium|噪声生成优化|地形生成优化|区块优化
+mod	r0v8vy1s	交替电流	红石优化|红石粉优化
+mod	l6YH9Als	Spark 性能分析	性能监测|性能分析器|服务器优化
+mod	fALzjamp	区块预生成	区块生成|区块预加载|地形预生成
+mod	uCdwusMi	遥远的地平线	远景|远距离渲染|远视距
+mod	M08ruV16	鲍比区块缓存	区块缓存|远视距
+mod	1bokaNcj	Xaero 的小地图	小地图|Xaero 小地图
+mod	NcUtCpym	Xaero 的世界地图	世界地图|Xaero 世界地图
+mod	lfHFW1mp	旅行地图	旅程地图|小地图|世界地图
+mod	fxxUqruK	Voxy 远景渲染	远景|远视距
+mod	1IjD5062	连续纹理	连接纹理|相连材质|连贯纹理
+mod	otVJckYQ	CIT 重织	自定义物品纹理|自定义材质
+mod	4I1XuqiY	实体模型特性	实体模型功能|自定义实体模型
+mod	BVzZfTc1	实体纹理特性	实体纹理功能|自定义实体纹理
+mod	PRN43VSY	动态纹理支持	纹理动画
+mod	yBW8D80W	动态光源	动态照明|手持光源
+mod	w7ThoJFB	Zoomify 视角缩放	视角放大|望远镜|缩放
+mod	aXf2OSFU	OK Zoomer 视角缩放	视角放大|缩放
+mod	WhbRG4iK	飘落的树叶	落叶|动态树叶
+mod	rI0hvYcd	视觉粒子效果	视觉效果|更多粒子
+mod	qyVF9oeo	声音物理重制	声音物理重制版|音效回声
+mod	rcTfTZr3	临场脚步声	脚步音效|环境音效
+mod	fM515JnW	环境音效	环境声音|环境声
+mod	89Wsn8GD	披风	披肩
+mod	rUgZvGzi	进食动画	吃东西动画
+mod	MPCX6s5C	更多玩家动画	玩家动画增强|第三人称动画|动画不足
+mod	H5XMjpHi	第一人称模型	真实第一人称|显示身体
+mod	8shC1gFX	更好的 F3 调试界面	F3 优化|F3 美化|调试界面
+mod	n6PXGAoM	更好的统计界面	统计面板
+mod	Wb5oqrBJ	聊天头像	聊天头颅|玩家头像
+mod	wFv8yCxM	自适应提示框	提示框|自适应信息框
+mod	aC3cM3Vq	鼠标手势整理	鼠标调整|鼠标滚轮整理|背包整理
+mod	O7RBXm3n	背包管理	物品栏配置|物品栏管理|背包整理
+mod	xv94TkTM	按键搜索	控制绑定|热键搜索|键位冲突
+mod	fuuu3xnx	界面搜索功能	搜索前置
+mod	1KiJRrTg	截图到剪贴板	复制截图
+mod	kqJFAPU9	更好的坐骑 HUD	坐骑界面
+mod	9NM0dXub	成就匾牌	进度牌匾|进度提示
+mod	Q2OqKxDG	更好的进度界面	成就界面
+mod	LNytGWDc	机械动力	机械工艺|机械动力本体
+mod	kU1G12Nn	机械动力电气扩展	机械动力扩展|动力电气
+mod	ZzjhlDgM	机械动力蒸汽与铁路	蒸汽与铁轨|机械动力扩展
+mod	GWp4jCJj	机械动力火炮	大炮|机械动力扩展
+mod	sMvUb4Rb	机械动力装饰	工业装饰|机械动力扩展
+mod	JWGBpFUP	机械动力附魔工业	附魔工业|机械动力扩展
+mod	XxWD5pD3	应用能源 2	应用能源2|AE2|存储网络
+mod	KDvYkUg3	精致存储	精细存储|存储网络
+mod	Ce6I4WUE	通用机械	机械科技
+mod	OFVYKsAk	通用机械发电机	通用机械发电
+mod	tIm2nV03	沉浸工程	沉浸式工程
+mod	KZO4S4DO	Powah 能源科技	能源科技|发电
+mod	3ufwT9JF	星际探索	星辰拓展|太空探索
+mod	Gov5Dboq	现代工业化	现代工业
+mod	lWxpUd04	工业先锋	工业先驱
+mod	kFs9AeXi	工业革命	工业科技
+mod	pfjLUfGv	植物魔法	花之魔法
+mod	TKB6INcv	新生魔艺	新魔艺|新兴魔法
+mod	sbJh4AZw	神秘仪式	秘术|灵魂召唤
+mod	nTW3yKrm	咒法学	咒术学
+mod	s4OWxYQQ	铁魔法与法术书	铁之法术|魔法书
+mod	PbNc6qBY	血魔法	血之魔法
+mod	nU0bVIaL	帕秋莉手册	帕秋莉
+mod	vvuO3ImH	饰品栏	饰品 API|饰品接口
+mod	5aaWibi9	饰品栏	Trinkets|饰品 API|饰品接口
+mod	jtmvUHXj	饰品系统	饰品栏|饰品 API
+mod	YhmgMVyu	天境	以太|天堂
+mod	gc8OEnCC	更好的末地	末地拓展
+mod	MpzVLzy5	更好的下界	地狱拓展|下界拓展
+mod	HXF82T3G	超多生物群系	多样生物群系|更多生物群系
+mod	NTi7d3Xc	我们去过的生物群系	生物群系|群系拓展
+mod	8oi3bsk5	岩土地形	地形重制|生物群系
+mod	lWDHr9jE	地壳构造	地形重制|地形改造
+mod	ZVzW5oNS	炽燃下界	下界重制|下界地形
+mod	LPjGiSO4	虚无末地	末地重制|末地地形
+mod	o1C1Dkj5	更好的地牢	地牢重制|杨氏地牢
+mod	kidLKymU	更好的要塞	要塞重制|杨氏要塞
+mod	Z2mXHnxP	更好的下界要塞	下界要塞重制|杨氏要塞
+mod	3dT9sgt4	更好的海底神殿	海底神殿重制
+mod	Ua7DFN59	YUNG 的前置库	杨氏前置
+mod	tpehi7ww	地牢与酒馆	结构拓展|地牢和酒馆
+mod	DjLobEOy	城镇与塔楼	村庄拓展|城镇和塔楼
+mod	LOpKHB2A	传送石碑	传送碑|路标石
+mod	RV1qfVQ8	探险家指南针	探索者指南针|结构指南针
+mod	fPetb5Kh	自然指南针	群系指南针
+mod	R2OftAxM	农夫乐事	农夫的乐事|农民乐事
+mod	7vxePowz	农夫乐事 Fabric 移植	农夫的乐事|农民乐事
+mod	5sy6g3kz	更好的战斗	战斗改进|战斗重制
+mod	vu3NZ5Ma	史诗战斗	史诗格斗|战斗重制
+mod	bK3Ubu9p	简易刀剑	简易剑|更多武器
+mod	P0Mu4wcQ	奇异饰品	神器|战利品饰品
+mod	EltpO5cN	独立战利品箱	独享战利品|战利品箱
+mod	DHxukCC2	战利品光柱	掉落物光柱
+mod	1u6JkXh5	创世神	世界编辑|地图编辑
+mod	bEpr0Arc	投影	蓝图|建筑投影
+mod	GcWjdA9I	Masa 模组前置库	投影前置
+mod	UMxybHE8	迷你 HUD	建筑辅助|信息显示
+mod	t5wuYk45	Tweakeroo 客户端调整	生存辅助|客户端调整
+mod	N6n5dqoA	Axiom 建筑工具	公理|内置地图编辑器|世界编辑
+mod	TQTTVgYE	地毯	地毯模组|技术生存
+mod	VX3TgwQh	地毯附加	地毯扩展
+mod	MdwFAVRL	方块宝可梦	宝可梦|口袋妖怪
+mod	59ZceYlU	像素宝可梦	宝可梦|口袋妖怪
+mod	2cMuAZAp	Alex 的生物	阿列克斯的生物|动物
+mod	H1sntfo8	村民守卫	守卫村民
+mod	XZNI4Cpy	Tom 的简易存储	汤姆的简易存储|存储网络
+mod	TyCTlI4b	精妙背包	精致背包|高级背包
+mod	hMlaZH8f	精妙储存	精致储存|高级储存
+mod	9eGKb6K1	简单语音聊天	语音通话|靠近语音
+mod	1bZhdhsH	距离语音聊天	Plasmo Voice|范围语音|靠近语音
+mod	k2ZPuTBm	Essential 联机工具	简易联机|联机工具
+mod	qANg5Jrr	e4mc 联机工具	外网联机|局域网联机
+mod	5srFLIaK	更好的云	云层渲染|云朵美化
+mod	wbgfS34j	框架方块	框架方块装饰
+mod	BAscRYKm	切变装饰	凿刻方块|方块变体
+mod	RCRxC1tD	微缩方块	小方块|微缩建筑
+mod	AghHBZC5	盔甲 HUD	护甲状态
+mod	yjgIrBjZ	会话重新登录	重新登录|账号切换
+mod	rIC2XJV4	ViaFabricPlus 跨版本连接	跨版本|高版本连低版本
+modpack	1KVo5zza	卓越优化	极致优化|高性能整合包|性能优化
+modpack	r3IUf8Us	原版优化	高性能整合包|性能优化
+modpack	paoFU4Vl	原版增强	Additive|增强原版|原版改良
+modpack	shFhR8Vx	更好的 Minecraft（Fabric）	更好的我的世界|原版增强
+modpack	4BV47HRn	更好的 Minecraft（Forge）	更好的我的世界|原版增强
+modpack	bMs2ZGmU	机械动力：备染	机械动力整合包
+modpack	5FFgwNNP	方块宝可梦官方整合包	宝可梦|方块宝可梦
+modpack	Jkb29YJU	方块宝可梦宇宙	宝可梦|方块宝可梦
+datapack	8oi3bsk5	岩土地形	地形重制|生物群系
+datapack	lWDHr9jE	地壳构造	地形重制|地形改造
+datapack	ZVzW5oNS	炽燃下界	下界重制|下界地形
+datapack	LPjGiSO4	虚无末地	末地重制|末地地形
+datapack	tpehi7ww	地牢与酒馆	结构拓展|地牢和酒馆
+datapack	gWO6Zqey	原版生存优化	原版增强|原版调整
+datapack	VHSdL301	保留部分物品栏	死亡掉落|死亡保留物品
+datapack	OhduvhIc	连锁采矿	连锁挖矿|矿脉采掘
+datapack	ok5ehON9	一键砍树	连锁砍树|砍倒整棵树
+datapack	VoVJ47kN	BlazeandCave 进度扩展	更多进度|进度挑战
+datapack	vLUPqRLH	村民运输	搬运村民
+datapack	fHyAFASe	动态光源	动态照明|手持光源
+datapack	x5Uvuum0	多人睡眠	单人睡觉|多人跳过夜晚
+resourcepack	50dA9Sha	焕新动画	新鲜动画|生物动画
+resourcepack	slufHzC2	焕新动作	新鲜动作|玩家动画
+resourcepack	rox3U8B6	极简原版材质	骨感材质|预告片材质|官方宣传片
+resourcepack	w0TnApzs	忠实原版 32 倍材质	忠实原版|高清材质
+resourcepack	r4GILswZ	忠实原版 64 倍材质	忠实原版|高清材质
+resourcepack	ftuV252y	Dokucraft 明亮材质	复古材质
+resourcepack	dspVZXKP	更自然的草方块	草方块连接|全绿草方块
+resourcepack	6SLU7tS5	原版深色界面	黑暗模式|深色模式
+resourcepack	h6zxsNVF	曼荼罗深色界面	黑暗模式|深色模式
+resourcepack	CTAstxQN	可视化附魔	附魔外观|附魔材质
+resourcepack	BaY1UdGV	独特深色界面	黑暗模式|深色模式
+resourcepack	A8aBf1Xa	RTR 真实方块材质	真实材质|高分辨率
+resourcepack	uvpymuxq	更繁茂的树叶	茂密树叶
+resourcepack	g4bSYbrU	方形太阳与月亮	方块日月
+shader	HVnmMxH1	互补光影：重构	互补重构|互补光影
+shader	R6NEzAwj	互补光影：无界	互补无界|互补光影
+shader	Q1vvjJYV	BSL 光影	经典光影
+shader	z8EjLYqN	Sildur 的鲜艳光影	鲜艳光影|色彩增强
+shader	EpQFjzrQ	Solas 光影	极光光影
+shader	lLqFfGNs	光子光影	光子
+shader	ZvMtQlho	Bliss 光影	极乐光影|极乐
+shader	LMIZZNxZ	超级原版光影	原版光影
+shader	izsIPI7a	MakeUp 极速光影	极速光影|低配光影|轻量光影
+shader	WX4iF5Cj	土豆光影	低配光影|轻量光影
+shader	xEItlMn3	怀旧光影	复古光影
+shader	EPsIYDj1	原版增强光影	原版光影
+shader	kmwfVOoi	体素重构光影	体素光影|光线追踪
+shader	BkTdFBUU	粉彩光影	粉彩
+shader	4kHmJd4i	drDesten 光影	景深光影
+modpack	mHMxXbIu	方块宝可梦官方整合包（NeoForge）	宝可梦|方块宝可梦
+modpack	NHUidpfR	更好的 Minecraft（Fabric）第 3 部	更好的我的世界|原版增强
+modpack	Aa5L6RtV	简易优化重制	简单优化|高性能整合包|性能优化
+modpack	IWnOJA2V	简易优化持续更新版	简单优化|高性能整合包|性能优化
+mod	rPBDo9Bk	树叶快速腐烂	快速落叶|树叶快速消失
+mod	C88zKwfC	更多生物头颅	怪物头颅|生物头颅

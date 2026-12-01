@@ -1,0 +1,191 @@
+.resource-install-dialog.launch-failure-dialog {
+  width: min(560px, calc(100vw - 40px));
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+}
+
+.resource-install-dialog.launch-failure-dialog[open] { animation: none; }
+
+.resource-install-dialog.launch-failure-with-repair {
+  width: min(996px, calc(100vw - 40px));
+}
+
+.launch-failure-layout {
+  display: grid;
+  align-items: center;
+}
+
+.launch-failure-with-repair .launch-failure-layout {
+  grid-template-columns: minmax(0, 520fr) minmax(0, 460fr);
+  gap: 16px;
+}
+
+.launch-failure-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: calc(100dvh - 40px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #0c182a;
+}
+
+.launch-failure-dialog .launch-failure-header {
+  flex: none;
+  margin: 0;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.launch-failure-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.launch-failure-status {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--accent);
+}
+
+.launch-failure-status .icon { width: 22px; height: 22px; }
+
+.launch-failure-body {
+  display: grid;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 16px 22px;
+}
+
+.launch-failure-body h3 { font-size: 14px; font-weight: 650; }
+.launch-failure-cause h3 { color: #ffd399; }
+.launch-failure-body :is(p, ol, ul) {
+  margin: 6px 0 0;
+  color: #d2deee;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.launch-failure-body :is(ol, ul) { padding-inline-start: 20px; }
+.launch-failure-body li + li { margin-top: 4px; }
+
+.launch-mod-repair .launch-failure-status {
+  border-color: #77b8f742;
+  background: #77b8f717;
+  color: #a3d2ff;
+}
+
+.launch-mod-repair h2:focus { outline: none; }
+
+.launch-mod-repair-busy, .launch-mod-result h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.launch-mod-result h3 .icon, .launch-mod-trash-note .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.launch-mod-result-success h3 { color: #9bdeb6; }
+.launch-mod-result-error h3 { color: #ffb2ba; }
+.launch-mod-result-error p { white-space: pre-line; }
+
+.launch-failure-body .launch-mod-changes {
+  margin-top: 8px;
+  padding-inline-start: 0;
+  list-style: none;
+  border-block: 1px solid var(--border);
+}
+
+.launch-mod-changes li { padding: 8px 0; }
+.launch-mod-changes li + li { margin-top: 0; border-top: 1px solid var(--border); }
+.launch-mod-changes strong { font-weight: 650; color: #e5effa; }
+
+.launch-mod-version-change {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.launch-mod-version-change span { min-width: 0; }
+.launch-mod-new-version { color: #a3d2ff; }
+
+.launch-mod-trash-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.launch-failure-evidence pre {
+  user-select: text;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #070f1d;
+  color: #d2deee;
+  font: 12px/1.5 Consolas, "Microsoft YaHei UI", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.launch-failure-dialog .launch-failure-layout footer {
+  flex: none;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .launch-failure-dialog[open] .launch-failure-main {
+    animation: launch-failure-enter .28s var(--ease-out) backwards;
+  }
+
+  .launch-failure-dialog[open] .launch-mod-repair {
+    --repair-enter-offset: -36px;
+    transform-origin: left center;
+    animation: launch-mod-repair-enter .34s var(--ease-out) backwards;
+  }
+}
+
+@keyframes launch-failure-enter {
+  from { opacity: 0; transform: scale(.90); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes launch-mod-repair-enter {
+  from { opacity: 0; transform: translateX(var(--repair-enter-offset)) scale(.94); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@media (max-width: 820px) {
+  .resource-install-dialog.launch-failure-with-repair {
+    width: min(560px, calc(100vw - 40px));
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+
+  .launch-failure-with-repair .launch-failure-layout { grid-template-columns: minmax(0, 1fr); }
+  .launch-failure-with-repair .launch-failure-panel { max-height: none; }
+  .launch-failure-dialog[open] .launch-mod-repair { --repair-enter-offset: -12px; }
+}
