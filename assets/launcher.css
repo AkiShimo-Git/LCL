@@ -251,13 +251,17 @@ button .icon { flex: none; }
   .account-pill { width: 150px; }
 }
 
-.launch-dock {
+.home-launch-area {
   position: absolute;
   right: 60px;
   bottom: 40px;
   display: grid;
-  gap: 12px;
+  gap: 8px;
   width: min(398px, calc(100% - 80px));
+}
+.launch-dock {
+  display: grid;
+  gap: 12px;
   padding: 15px 16px;
   border-radius: 18px;
   border: 1px solid var(--border);
@@ -270,6 +274,60 @@ button .icon { flex: none; }
 .launch-copy p { font-size: 12px; margin-top: 2px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .launch-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .launch-actions .home-version-picker { width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.running-instances {
+  display: grid;
+  grid-template-rows: 0fr 38px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #08152baa;
+  backdrop-filter: blur(16px);
+}
+.running-instances[data-expanded="true"] { grid-template-rows: 1fr 38px; }
+.running-instances-summary {
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-inline: 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #e4edf9;
+  font-size: 13px;
+  text-align: left;
+}
+.running-instances-summary .icon { width: 15px; height: 15px; color: var(--icon); transform: rotate(180deg); }
+.running-instances[data-expanded="true"] .running-instances-summary .icon { transform: none; }
+.running-instances-summary:focus-visible { outline-offset: -3px; }
+.running-instances-clip { grid-row: 1; min-height: 0; overflow: hidden; }
+.running-instances-list {
+  max-height: min(280px, max(60px, calc(100dvh - 300px)));
+  padding: 0;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.running-instance-row { display: grid; gap: 4px; padding: 11px 16px; border-bottom: 1px solid var(--border); }
+.running-instance-identity { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; min-width: 0; overflow-wrap: anywhere; }
+.running-instance-identity strong { font-size: 14px; font-weight: 650; }
+.running-instance-identity span, .running-instance-memory { color: var(--muted); font-size: 12px; }
+.running-instance-controls { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.running-instance-controls > :first-child { flex: 1; min-width: 0; }
+.running-instance-controls .button { min-height: 28px; padding-inline: 9px; gap: 5px; border-radius: 7px; font-size: 12px; }
+.running-instance-controls .button .icon { width: 14px; height: 14px; }
+.running-instance-controls .instance-stop { color: #ffbdc3; background: #ef788215; border-color: #ef788236; }
+.running-instance-controls .instance-stop:hover { background: #ef78822e; border-color: #ef78826b; }
+.running-instance-activity span { color: #95d8ff; font-weight: 600; }
+.running-instance-activity { color: #dce7f5; font-size: 12px; overflow-wrap: anywhere; }
+.running-instance-row .progress-box { margin-top: 2px; padding: 0; border: 0; background: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .running-instances { transition: grid-template-rows .22s var(--ease-out); }
+  .running-instances-summary .icon { transition: transform .22s var(--ease-out); }
+}
 
 .page-scroll {
   min-height: 0;
@@ -340,9 +398,12 @@ button .icon { flex: none; }
 .startup-status { display: grid; place-items: center; padding: 32px; }
 .startup-status .panel { min-height: 0; max-width: 620px; }
 .startup-status p { overflow-wrap: anywhere; }
-.library-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.library-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; }
+.library-heading-actions { display: flex; align-items: center; justify-content: flex-end; flex: 1 1 440px; gap: 12px; min-width: 0; }
+.library-heading-actions .library-directory { margin-top: 0; min-width: 0; }
+.library-heading-actions .directory-trigger { max-width: min(100%, 405px); }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.launch-dock, .page-body > .panel, .library-content, .resource-detail-layout) {
+  :is(.home-launch-area, .page-body > .panel, .library-content, .resource-detail-layout) {
     transform-origin: top center;
     animation: content-zoom-fade .26s var(--ease-out) backwards;
   }
@@ -448,6 +509,8 @@ button .icon { flex: none; }
 .instance-row h2, .instance-settings-heading p { overflow-wrap: anywhere; }
 .action-icon { width: 36px; height: 36px; border: 1px solid #b5d1f021; background: #a8c8ee13; }
 .action-icon .icon { width: 17px; height: 17px; }
+.instance-favorite[aria-pressed="true"] { color: var(--accent); }
+.instance-favorite[aria-pressed="true"] .icon { fill: currentColor; }
 .catalog { display: flex; flex-direction: column; min-height: 140px; }
 .catalog > :not(.version-list) { flex: none; }
 .catalog-toolbar {
@@ -983,6 +1046,10 @@ input::placeholder { color: #a7b8ce; opacity: .94; }
 .resource-install-dialog label { margin-top: 5px; font-size: 13px; font-weight: 650; }
 .resource-install-dialog select { width: 100%; min-width: 0; }
 .resource-install-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.mcjre-update-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.mcjre-update-list li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.mcjre-update-list strong { font-size: 13px; }
+.mcjre-update-list span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .danger { color: #291016; background: #f3a3a9; border-color: #ffccd46b; }
 .danger:hover:not(:disabled) { background: #ffb6bc; }
 .world-create-dialog {
@@ -1086,6 +1153,8 @@ input::placeholder { color: #a7b8ce; opacity: .94; }
   color: var(--accent);
 }
 .setting-switch:checked::before { justify-self: end; }
+.settings .setting-switch { cursor: pointer; }
+.settings .number-field .field[aria-invalid="true"] { border-color: #f7abab; }
 .flat-world-generation-toggle:has(input:disabled) { cursor: default; opacity: .6; }
 .flat-world-structure-list { min-width: 0; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 9px; }
 .flat-world-structure-list legend { padding-inline: 3px; font-size: 13px; }

@@ -1,16 +1,96 @@
 use dioxus::prelude::*;
 
-use crate::{app::App, java_discovery::display_path};
+use crate::{app::App, game::McjreRelease, java_discovery::display_path};
 
 use super::{
     Icon,
-    controls::{Button, Select, SelectOption},
+    controls::{Button, Label, Select, SelectOption},
 };
 
 const INHERIT: &str = "inherit";
 const AUTO: &str = "auto";
 const IMPORT: &str = "import";
 const PATH_PREFIX: &str = "path:";
+
+#[component]
+pub(super) fn JavaDownloadSetting(app: App) -> Element {
+    let mut choice = use_signal(|| None::<u32>);
+    let mcjre = app.mcjre.read();
+    let versions = &mcjre.releases;
+    let loading = mcjre.checking && versions.is_empty();
+    let selected = choice()
+        .and_then(|major| versions.iter().find(|release| release.major == major))
+        .or_else(|| versions.first());
+    let selected_major = selected.map(|release| release.major);
+    let downloading = selected_major.is_some_and(|major| {
+        app.file_downloads
+            .read()
+            .iter()
+            .any(|job| job.java_major == Some(major))
+    });
+    let installed = selected.is_some_and(|release| release.installed);
+    let update_available = selected.is_some_and(|release| release.update_available);
+    let retry = !loading && versions.is_empty() && mcjre.error.is_some();
+    let summary = if loading {
+        "加载版本中…".to_owned()
+    } else if retry {
+        "版本加载失败".to_owned()
+    } else {
+        selected.map_or_else(|| "暂无可用版本".to_owned(), java_download_label)
+    };
+    let selected_value = selected_major
+        .map(|major| major.to_string())
+        .unwrap_or_default();
+
+    rsx! {
+        div { class: "settings-row",
+            div { class: "setting-copy",
+                Label { r#for: "java-download-version", "Java 下载" }
+                p { id: "java-download-source", "MCJRE · Windows x64" }
+            }
+            div { class: "java-controls",
+                Select { class: "java-path", id: "java-download-version", aria_describedby: "java-download-source",
+                    summary: summary.clone(), value: selected_value, disabled: loading || versions.is_empty(),
+                    onchange: move |event: FormEvent| choice.set(event.value().parse().ok()),
+                    if versions.is_empty() {
+                        SelectOption { value: "", disabled: true, selected: true, "{summary}" }
+                    }
+                    for release in versions {
+                        SelectOption { key: "{release.major}", value: "{release.major}",
+                            selected: selected_major == Some(release.major), {java_download_label(release)}
+                        }
+                    }
+                }
+                if retry {
+                    Button { class: "java-find", r#type: "button", "data-tooltip": mcjre.error.clone(),
+                        onclick: move |_| app.check_mcjre_updates(true), "重试" }
+                } else {
+                    Button { class: "java-find", r#type: "button",
+                        disabled: mcjre.checking || mcjre.updating || selected.is_none() || downloading || (installed && !update_available),
+                        onclick: move |_| {
+                            if let Some(major) = selected_major { app.download_java(major); }
+                        },
+                        if downloading && update_available { span { class: "spinner" } "更新中" }
+                        else if downloading { span { class: "spinner" } "安装中" }
+                        else if update_available { Icon { name: "refresh" } "更新" }
+                        else if installed { "已安装" }
+                        else { Icon { name: "download" } "下载" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn java_download_label(release: &McjreRelease) -> String {
+    if release.update_available {
+        format!("Java {} · 可更新", release.major)
+    } else if release.installed {
+        format!("Java {} · 已安装", release.major)
+    } else {
+        format!("Java {}", release.major)
+    }
+}
 
 #[component]
 pub(super) fn JavaPicker(

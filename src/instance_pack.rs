@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{self, BufReader, Read, Write},
@@ -14,9 +15,106 @@ use crate::{
 };
 
 const MAX_OPTIONS_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ASSET_INDEX_BYTES: u64 = 16 * 1024 * 1024;
 const ENABLED_KEY: &str = "resourcePacks:";
 const INCOMPATIBLE_KEY: &str = "incompatibleResourcePacks:";
 const FILE_PREFIX: &str = "file/";
+
+pub(crate) fn initialize_language(
+    game_dir: &Path,
+    asset_index: &Path,
+    client_jar: &Path,
+) -> Result<()> {
+    let path = game_dir.join("options.txt");
+    let original = read_options(&path)?;
+    if has_language(original.as_deref().unwrap_or_default()) {
+        return Ok(());
+    }
+    let Some(locale) = chinese_locale(asset_index, client_jar) else {
+        return Ok(());
+    };
+
+    let _lock = lock_options(game_dir)?;
+    let original = read_options(&path)?;
+    let preset = if original.is_none() {
+        read_options(&game_dir.join("config/yosbr/options.txt"))?
+    } else {
+        None
+    };
+    let body = original
+        .as_deref()
+        .or(preset.as_deref())
+        .unwrap_or_default();
+    if has_language(body) {
+        return Ok(());
+    }
+    let mut updated = body.to_vec();
+    const BOM: &[u8] = b"\xef\xbb\xbf";
+    if (updated.is_empty() || updated == BOM)
+        && let Some(version) = client_data_version(client_jar)
+    {
+        updated.extend_from_slice(format!("version:{version}\n").as_bytes());
+    }
+    let newline: &[u8] = if body.windows(2).any(|pair| pair == b"\r\n") {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    if !updated.is_empty() && updated != BOM && !updated.ends_with(b"\n") {
+        updated.extend_from_slice(newline);
+    }
+    updated.extend_from_slice(b"lang:");
+    updated.extend_from_slice(locale.as_bytes());
+    updated.extend_from_slice(newline);
+    save_options(&path, original.as_deref(), &updated)
+}
+
+fn has_language(bytes: &[u8]) -> bool {
+    bytes
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(bytes)
+        .split(|&byte| byte == b'\n')
+        .any(|line| line.starts_with(b"lang:"))
+}
+
+fn chinese_locale(asset_index: &Path, client_jar: &Path) -> Option<&'static str> {
+    #[derive(serde::Deserialize)]
+    struct LanguageAssets {
+        objects: HashMap<String, serde::de::IgnoredAny>,
+    }
+
+    const LANGUAGES: [(&str, &str); 3] = [
+        ("zh_cn.json", "zh_cn"),
+        ("zh_cn.lang", "zh_cn"),
+        ("zh_CN.lang", "zh_CN"),
+    ];
+    if let Ok(index) = open_unredirected(OpenOptions::new().read(true), asset_index)
+        && let Ok(assets) = serde_json::from_reader::<_, LanguageAssets>(BufReader::new(
+            index.take(MAX_ASSET_INDEX_BYTES),
+        ))
+        && let Some((_, locale)) = LANGUAGES.iter().find(|(file, _)| {
+            assets
+                .objects
+                .contains_key(&format!("minecraft/lang/{file}"))
+                || assets.objects.contains_key(&format!("lang/{file}"))
+        })
+    {
+        return Some(locale);
+    }
+
+    let file = open_unredirected(OpenOptions::new().read(true), client_jar).ok()?;
+    let archive = zip::ZipArchive::new(BufReader::new(file)).ok()?;
+    for (file, locale) in LANGUAGES {
+        if ["assets/minecraft/lang", "lang"].iter().any(|directory| {
+            archive
+                .index_for_name(&format!("{directory}/{file}"))
+                .is_some()
+        }) {
+            return Some(locale);
+        }
+    }
+    None
+}
 
 pub(crate) fn load_enabled(game_dir: &Path) -> Result<Vec<String>> {
     let path = game_dir.join("options.txt");
@@ -258,5 +356,58 @@ struct TemporaryFile(PathBuf);
 impl Drop for TemporaryFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initializes_language_from_client_resources_and_preserves_choices() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("lcl-language-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        struct TestDirectory(PathBuf);
+        impl Drop for TestDirectory {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let temp = TestDirectory(root);
+        let root = &temp.0;
+        let index = root.join("index.json");
+        let jar = root.join("client.jar");
+        let mut zip = zip::ZipWriter::new(File::create_new(&jar)?);
+        zip.start_file("version.json", zip::write::SimpleFileOptions::default())?;
+        zip.write_all(br#"{"world_version":5023}"#)?;
+        zip.finish()?;
+
+        let options = root.join("options.txt");
+        initialize_language(root, &index, &jar)?;
+        assert!(!options.exists());
+
+        fs::write(&index, br#"{"objects":{"minecraft/lang/zh_cn.json":{}}}"#)?;
+        initialize_language(root, &index, &jar)?;
+        assert_eq!(fs::read(&options)?, b"version:5023\nlang:zh_cn\n");
+
+        let existing = b"\xef\xbb\xbflang:ja_jp\r\nresourcePacks:[]";
+        fs::write(&options, existing)?;
+        initialize_language(root, &index, &jar)?;
+        assert_eq!(fs::read(&options)?, existing);
+
+        fs::write(&index, br#"{"objects":{"lang/zh_CN.lang":{}}}"#)?;
+        fs::write(&options, b"version:0\r\nresourcePacks:[]")?;
+        initialize_language(root, &index, &jar)?;
+        assert_eq!(
+            fs::read(&options)?,
+            b"version:0\r\nresourcePacks:[]\r\nlang:zh_CN\r\n"
+        );
+
+        fs::remove_file(&options)?;
+        fs::create_dir_all(root.join("config/yosbr"))?;
+        fs::write(root.join("config/yosbr/options.txt"), b"lang:de_DE\n")?;
+        initialize_language(root, &index, &jar)?;
+        assert!(!options.exists());
+        Ok(())
     }
 }

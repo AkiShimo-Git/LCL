@@ -13,7 +13,7 @@ use super::{
     loader_title,
 };
 use crate::{
-    app::{App, InstanceKey, InstanceMemory, InstanceShaderPage, LaunchSettingsSection, PlayState},
+    app::{App, InstanceKey, InstanceMemory, InstanceShaderPage, LaunchSettingsSection},
     game::Instance,
     instance_servers::{ServerChange, ServerList},
 };
@@ -85,19 +85,8 @@ pub(super) fn InstanceSettings(mut app: App, instance_key: InstanceKey) -> Eleme
         Section::Basics
     };
     let folder = app.instance_game_dir(&instance_key);
-    let locked = (app.local_resource_write)()
-        || (app.play)() != PlayState::Idle
-        || (app.game_download_active)();
-    let locked = locked
-        || match current {
-            Section::Basics => (app.resource_install_active)(),
-            _ => folder.as_deref().is_some_and(|game_dir| {
-                app.resource_downloads
-                    .read()
-                    .iter()
-                    .any(|download| download.installs_to(game_dir))
-            }),
-        };
+    let locked = current != Section::Basics
+        && folder.as_deref().is_some_and(|game_dir| app.instance_files_busy(game_dir));
     if let Some(InstanceShaderPage::Settings(pack)) = shader_page.as_ref()
         && let Some(game_dir) = folder.as_ref()
         && current == shader_section
@@ -135,7 +124,7 @@ pub(super) fn InstanceSettings(mut app: App, instance_key: InstanceKey) -> Eleme
                 }
             }
             match current {
-                Section::Basics => rsx! { InstanceBasics { app, instance_key, instance, game_dir, locked } },
+                Section::Basics => rsx! { InstanceBasics { app, instance_key, instance, game_dir } },
                 Section::Resource(category) => rsx! {
                     InstanceResources { key: "{category.label()}", app, game_dir, category, locked,
                         open_trash: focus == Some(LaunchSettingsSection::ModTrash),
@@ -163,7 +152,6 @@ fn InstanceBasics(
     instance_key: InstanceKey,
     instance: Instance,
     game_dir: PathBuf,
-    locked: bool,
 ) -> Element {
     let preferences = app.preferences.read();
     let stored = preferences.instance_preferences(&instance_key);
@@ -173,6 +161,10 @@ fn InstanceBasics(
     let global_java = preferences.java_path.clone();
     let active = app.quick_play().is_some_and(|(key, _)| key == instance_key);
     let saved = app.selected_instance().as_ref() == Some(&instance_key);
+    let launch_blocked = app.launch_blocked(&instance_key);
+    let launch_label = app
+        .instance_session_state(&instance_key)
+        .map_or("启动", |state| state.button());
     let mut java = use_signal(|| stored.java.clone());
     let mut memory_mode = use_signal(|| {
         match stored.memory {
@@ -209,7 +201,7 @@ fn InstanceBasics(
     let launch_key = instance_key.clone();
     rsx! {
         section { class: "panel settings instance-settings",
-            InstanceIdentity { key: "{instance_key.id}", app, instance_key: instance_key.clone(), instance, locked }
+            InstanceIdentity { key: "{instance_key.id}", app, instance_key: instance_key.clone(), instance }
             div { class: "settings-row",
                 div { class: "setting-copy", h2 { "实例目录 · {source}" } p { "{path_text}" } }
                 Button { onclick: move |_| app.open_path(game_dir.clone(), false),
@@ -256,13 +248,13 @@ fn InstanceBasics(
                 }
             }
             div { class: "settings-footer instance-settings-actions",
-                Button { disabled: !can_save || locked, onclick: move |_| {
+                Button { disabled: !can_save, onclick: move |_| {
                     if let Some(memory) = new_memory {
                         app.save_instance_preferences(instance_key.clone(), java_path.clone(), memory);
                     }
                 }, "保存实例设置" }
-                Button { variant: ButtonVariant::Primary, disabled: locked, onclick: move |_| app.launch(launch_key.clone()),
-                    Icon { name: "play" } "启动"
+                Button { variant: ButtonVariant::Primary, disabled: launch_blocked, onclick: move |_| app.launch(launch_key.clone()),
+                    Icon { name: "play" } "{launch_label}"
                 }
             }
         }
@@ -274,7 +266,6 @@ fn InstanceIdentity(
     app: App,
     instance_key: InstanceKey,
     instance: Instance,
-    locked: bool,
 ) -> Element {
     let current = instance.name.as_deref().unwrap_or(&instance.id);
     let rename_key = instance_key.clone();
@@ -289,7 +280,8 @@ fn InstanceIdentity(
         .instance_preferences(&instance_key)
         .custom_icon
         .is_some();
-    let locked = locked || browsing();
+    let icon_locked = browsing();
+    let rename_locked = app.instance_mutation_busy(&instance_key);
     let can_rename = name.with(|name| {
         let name = name.trim();
         !name.is_empty() && name != current
@@ -297,7 +289,7 @@ fn InstanceIdentity(
     rsx! {
         Form { class: "settings-row", onsubmit: move |event: FormEvent| {
             event.prevent_default();
-            if !locked && can_rename {
+            if !rename_locked && can_rename {
                 app.rename_instance(rename_key.clone(), name().trim().to_owned());
             }
         },
@@ -305,9 +297,9 @@ fn InstanceIdentity(
                 Label { r#for: "instance-name", "实例名称" }
             }
             div { class: "instance-name-controls",
-                TextInput { id: "instance-name", value: "{name}", disabled: locked,
+                TextInput { id: "instance-name", value: "{name}", disabled: rename_locked,
                     oninput: move |event: FormEvent| name.set(event.value()) }
-                Button { r#type: "submit", disabled: locked || !can_rename, "保存名称" }
+                Button { r#type: "submit", disabled: rename_locked || !can_rename, "保存名称" }
             }
         }
         div { class: "settings-row",
@@ -316,11 +308,11 @@ fn InstanceIdentity(
             }
             div { class: "instance-icon-controls",
                 InstanceIcon { app, instance_key, loader: instance.loader }
-                Button { r#type: "button", disabled: locked || !has_custom_icon,
+                Button { r#type: "button", disabled: icon_locked || !has_custom_icon,
                     onclick: move |_| app.set_instance_custom_icon(restore_key.clone(), None),
                     "恢复默认"
                 }
-                Button { r#type: "button", disabled: locked,
+                Button { r#type: "button", disabled: icon_locked,
                     onclick: move |_| {
                         browsing.set(true);
                         let window = window.clone();

@@ -7,7 +7,7 @@ use super::{
     flat_world_editor::{FlatWorldDraft, FlatWorldEditor},
 };
 use crate::{
-    app::{App, InstanceShaderPage, PlayState},
+    app::{App, InstanceShaderPage},
     datapacks,
     instance_files::{RESOURCE_TRASH, resolve_directory},
     instance_mod::ModMetadata,
@@ -300,14 +300,7 @@ async fn scan_resource_listing(
 ) {
     let data = app.paths.peek().data.clone();
     let root = &key.folder.root;
-    let write_in_progress = || {
-        *app.local_resource_write.peek()
-            || app
-                .resource_downloads
-                .peek()
-                .iter()
-                .any(|task| task.installs_to(root))
-    };
+    let write_in_progress = || app.instance_files_busy(root);
     cache.use_snapshot(&key);
     loop {
         if !write_in_progress() {
@@ -727,18 +720,10 @@ fn update<T: Send + 'static>(
     operation: impl FnOnce(ResourceFolder) -> Result<T> + Send + 'static,
     on_complete: impl FnOnce(App, Option<T>) + 'static,
 ) -> bool {
-    if *app.local_resource_write.peek()
-        || *app.play.peek() != PlayState::Idle
-        || app.download.peek().is_some()
-        || app
-            .resource_downloads
-            .peek()
-            .iter()
-            .any(|download| download.installs_to(&folder.root))
-    {
+    if app.instance_files_busy(&folder.root) || !app.begin_resource_write(folder.root.clone()) {
         return false;
     }
-    app.local_resource_write.set(true);
+    let root = folder.root.clone();
     spawn_forever(async move {
         let result = match tokio::task::spawn_blocking(move || operation(folder)).await {
             Ok(Ok(result)) => Some(result),
@@ -751,7 +736,7 @@ fn update<T: Send + 'static>(
                 None
             }
         };
-        app.local_resource_write.set(false);
+        app.end_resource_write(&root);
         app.instance_resource_revision += 1;
         on_complete(app, result);
     });

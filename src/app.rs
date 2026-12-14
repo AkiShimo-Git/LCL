@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth,
     game::{self, DownloadSource},
+    game_session::{SessionActivity, SessionControl, SessionTracker},
     instance_rename,
     java_discovery::{self, JavaInstallation},
     launch_diagnostics::{self, Diagnosis, Recovery},
@@ -27,6 +28,10 @@ use crate::{
     resources::{self, Project, Release, ResourceFile, ResourceKind},
     startup::{self, LauncherPaths},
 };
+
+#[path = "app_mcjre.rs"]
+mod mcjre_updates;
+use mcjre_updates::McjreState;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -91,6 +96,9 @@ pub struct Preferences {
     pub java_path: String,
     pub memory_mb: u32,
     pub automatic_memory: bool,
+    pub vanilla_optimized_launch: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    seen_mcjre_releases: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     instance_preferences: Vec<(InstanceKey, InstancePreferences)>,
     pub download_source: DownloadSource,
@@ -152,7 +160,7 @@ impl StartupAnimation {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LibrarySource {
     #[default]
@@ -185,7 +193,7 @@ struct LibrarySourceName {
     name: String,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InstanceKey {
     pub source: LibrarySource,
     pub id: String,
@@ -201,6 +209,12 @@ pub struct InstancePreferences {
     pub default_icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_icon: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub favorite: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -313,6 +327,8 @@ impl Default for Preferences {
             java_path: String::new(),
             memory_mb: 4096,
             automatic_memory: false,
+            vanilla_optimized_launch: false,
+            seen_mcjre_releases: Vec::new(),
             instance_preferences: Vec::new(),
             download_source: DownloadSource::default(),
             file_download_directory: None,
@@ -337,6 +353,12 @@ impl Preferences {
             .find(|(entry, _)| entry == key)
             .map(|(_, options)| options.clone())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn is_favorite(&self, key: &InstanceKey) -> bool {
+        self.instance_preferences
+            .iter()
+            .any(|(entry, options)| entry == key && options.favorite)
     }
 
     pub fn custom_library_source_name(&self, source: &LibrarySource) -> Option<&str> {
@@ -506,6 +528,7 @@ impl Preferences {
                 if current.custom_icon.is_none() {
                     current.custom_icon = options.custom_icon;
                 }
+                current.favorite |= options.favorite;
             } else {
                 self.instance_preferences.push((key, options));
             }
@@ -535,11 +558,13 @@ impl Preferences {
         }
     }
 
-    fn launch_options(&self) -> game::LaunchOptions {
+    fn launch_options(&self, paths: &LauncherPaths) -> game::LaunchOptions {
         game::LaunchOptions {
             java_path: self.java_path.trim().trim_matches('"').to_owned(),
+            data_dir: paths.data.clone(),
             memory_mb: self.memory_mb,
             download_source: self.download_source,
+            vanilla_optimized_launch: self.vanilla_optimized_launch,
         }
     }
 }
@@ -609,6 +634,7 @@ static NEXT_RESOURCE_DOWNLOAD_ID: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct FileDownload {
     pub id: u64,
     pub filename: String,
+    pub java_major: Option<u32>,
     pub progress: Signal<TransferProgress>,
 }
 
@@ -619,14 +645,27 @@ const INITIAL_DOWNLOAD_PROGRESS: game::Progress = game::Progress {
 };
 
 #[derive(Clone, PartialEq)]
-pub enum PlayState {
-    Idle,
-    Starting(String),
-    Running(String),
+pub(crate) struct InstanceSession {
+    pub key: InstanceKey,
+    pub name: String,
+    pub username: String,
+    pub memory_mb: u32,
+    pub state: InstanceSessionState,
+    pub control: SessionControl,
+    game_dir: PathBuf,
+    version_dir: PathBuf,
+    java: Option<PathBuf>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum InstanceSessionState {
+    Starting(game::Progress),
+    Running { activity: SessionActivity, frozen: bool },
 }
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct LaunchFailure {
+    id: u64,
     pub instance: InstanceKey,
     pub diagnosis: Diagnosis,
     pub log: Option<PathBuf>,
@@ -650,12 +689,12 @@ pub(crate) enum LaunchSettingsSection {
     ModTrash,
 }
 
-impl PlayState {
-    pub fn button(&self) -> &'static str {
+impl InstanceSessionState {
+    pub(crate) fn button(&self) -> &'static str {
         match self {
-            Self::Idle => "启动游戏",
             Self::Starting(_) => "正在启动",
-            Self::Running(_) => "游戏运行中",
+            Self::Running { frozen: false, .. } => "游戏运行中",
+            Self::Running { frozen: true, .. } => "游戏已冻结",
         }
     }
 }
@@ -761,8 +800,9 @@ pub struct App {
     pub custom_background: Signal<Option<String>>,
     pub custom_background_busy: Signal<bool>,
     pub java_scan: Signal<JavaScan>,
+    pub(crate) mcjre: Signal<McjreState>,
     imported_java: Signal<Vec<PathBuf>>,
-    pub local_resource_write: Signal<bool>,
+    local_resource_writes: Signal<Vec<PathBuf>>,
     installed: Signal<Vec<String>>,
     pub catalog: Signal<Catalog>,
     catalog_request: Signal<u64>,
@@ -782,11 +822,9 @@ pub struct App {
     instance_library_revision: Signal<u64>,
     pub download: Signal<Option<Download>>,
     pub download_progress: Signal<game::Progress>,
-    pub resource_install_active: Memo<bool>,
-    pub game_download_active: Memo<bool>,
     pub download_result: Signal<Option<InstallResult>>,
     active_download_version: Signal<Option<game::Version>>,
-    pub play: Signal<PlayState>,
+    pub(crate) sessions: Signal<Vec<InstanceSession>>,
     pub(crate) launch_failure: Signal<Option<LaunchFailure>>,
     home_override: Signal<Option<InstanceKey>>,
     last_played: Signal<Option<InstanceKey>>,
@@ -841,8 +879,9 @@ impl App {
             custom_background: use_signal(move || background),
             custom_background_busy: use_signal(|| false),
             java_scan: use_signal(JavaScan::default),
+            mcjre: use_signal(McjreState::default),
             imported_java: use_signal(Vec::new),
-            local_resource_write: use_signal(|| false),
+            local_resource_writes: use_signal(Vec::new),
             installed,
             catalog: use_signal(|| Catalog::Idle),
             catalog_request: use_signal(|| 0),
@@ -862,11 +901,9 @@ impl App {
             instance_library_revision: use_signal(|| 0),
             download,
             download_progress: use_signal(|| INITIAL_DOWNLOAD_PROGRESS),
-            resource_install_active: use_memo(move || !resource_downloads.read().is_empty()),
-            game_download_active: use_memo(move || download.read().is_some()),
             download_result: use_signal(|| None),
             active_download_version: use_signal(|| None),
-            play: use_signal(|| PlayState::Idle),
+            sessions: use_signal(Vec::new),
             launch_failure: use_signal(|| None),
             home_override: use_signal(|| None),
             last_played: use_signal(|| {
@@ -900,6 +937,7 @@ impl App {
         };
         use_effect(move || {
             app.preload_catalogs();
+            app.check_mcjre_updates(false);
             startup_ready.call(());
         });
         app
@@ -1168,7 +1206,7 @@ impl App {
         let paths = self.paths.peek().clone();
         let preferences = self.preferences.peek();
         let source = preferences.library_source.clone();
-        let options = preferences.launch_options();
+        let options = preferences.launch_options(&paths);
         drop(preferences);
 
         let target = (|| -> Result<(LibrarySource, PathBuf, String)> {
@@ -1282,6 +1320,7 @@ impl App {
                 .ok()
             };
             let (result, icon) = tokio::join!(install, icon);
+            self.refresh_installed_mcjre();
             self.resource_downloads.write().retain(|task| task.id != id);
             progress.manually_drop();
             self.notify_download(match result {
@@ -1331,11 +1370,6 @@ impl App {
         file: ResourceFile,
         instance: InstanceKey,
     ) {
-        if *self.play.peek() != PlayState::Idle || *self.local_resource_write.peek() {
-            self.notify("实例正在使用", "请等游戏或本地资源操作结束后重试。", false);
-            return;
-        }
-
         let destination = (|| -> Result<PathBuf> {
             ensure!(
                 release.project_id.as_deref() == Some(project.id.as_str())
@@ -1355,6 +1389,7 @@ impl App {
             ensure!(target.matches(kind, &release), "所选版本与此实例不兼容");
 
             let game_dir = &target.game_dir;
+            ensure!(!self.local_resource_busy(game_dir), "正在更新此实例的资源");
             ensure!(
                 !self.download.peek().as_ref().is_some_and(|task| {
                     self.game_install_directory(&task.source, &task.instance_id)
@@ -1622,6 +1657,75 @@ impl App {
         )
     }
 
+    pub(crate) fn instance_session_state(self, key: &InstanceKey) -> Option<InstanceSessionState> {
+        self.sessions.read().iter().find(|session| &session.key == key)
+            .map(|session| session.state.clone())
+    }
+
+    pub(crate) fn instance_session_active(self, key: &InstanceKey) -> bool {
+        let sessions = self.sessions.read();
+        if sessions.is_empty() {
+            return false;
+        }
+        let version_dir = self.game_install_directory(&key.source, &key.id);
+        let game_dir = self.instance_game_dir(key);
+        sessions.iter().any(|session| {
+            &session.key == key
+                || version_dir.as_ref().is_some_and(|path| paths_match(path, &session.version_dir))
+                || game_dir.as_ref().is_some_and(|path| paths_match(path, &session.game_dir))
+        })
+    }
+
+    pub(crate) fn game_install_session_active(self, source: &LibrarySource, id: &str) -> bool {
+        let sessions = self.sessions.read();
+        if sessions.is_empty() {
+            return false;
+        }
+        self.game_install_directory(source, id).is_some_and(|path| {
+            sessions.iter().any(|session| {
+                paths_match(&path, &session.version_dir) || paths_match(&path, &session.game_dir)
+            })
+        })
+    }
+
+    pub(crate) fn launch_blocked(self, key: &InstanceKey) -> bool {
+        self.instance_mutation_busy(key)
+    }
+
+    pub(crate) fn instance_mutation_busy(self, key: &InstanceKey) -> bool {
+        self.instance_session_active(key)
+            || self.game_install_directory(&key.source, &key.id)
+                .is_some_and(|directory| self.instance_files_busy(&directory))
+            || self.instance_game_dir(key)
+                .is_some_and(|directory| self.instance_files_busy(&directory))
+    }
+
+    pub(crate) fn instance_files_busy(self, directory: &Path) -> bool {
+        self.local_resource_busy(directory)
+            || self.download.read().as_ref().is_some_and(|task| {
+                self.game_install_directory(&task.source, &task.instance_id)
+                    .is_some_and(|path| paths_match(&path, directory))
+            })
+            || self.resource_downloads.read().iter().any(|task| task.installs_to(directory))
+    }
+
+    pub(crate) fn local_resource_busy(self, directory: &Path) -> bool {
+        self.local_resource_writes.read().iter().any(|path| paths_match(path, directory))
+            || self.sessions.read().iter().any(|session| session.java.is_none() && paths_match(&session.game_dir, directory))
+    }
+
+    pub(crate) fn begin_resource_write(mut self, directory: PathBuf) -> bool {
+        if self.local_resource_busy(&directory) {
+            return false;
+        }
+        self.local_resource_writes.write().push(directory);
+        true
+    }
+
+    pub(crate) fn end_resource_write(mut self, directory: &Path) {
+        self.local_resource_writes.write().retain(|path| path != directory);
+    }
+
     pub fn has_managed_instance(self, source: &LibrarySource, id: &str) -> bool {
         self.library_path(source)
             .is_some_and(|root| Self::managed_instance_dir(source, &root, id).is_some())
@@ -1869,20 +1973,18 @@ impl App {
         })
     }
 
-    pub(crate) fn set_instance_custom_icon(mut self, key: InstanceKey, source: Option<PathBuf>) {
-        if *self.local_resource_write.peek()
-            || *self.play.peek() != PlayState::Idle
-            || *self.game_download_active.peek()
-            || *self.resource_install_active.peek()
-        {
-            return;
-        }
+    pub(crate) fn toggle_instance_favorite(self, key: InstanceKey) {
+        self.update_instance_preferences(key, false, |options| {
+            options.favorite = !options.favorite;
+        });
+    }
+
+    pub(crate) fn set_instance_custom_icon(self, key: InstanceKey, source: Option<PathBuf>) {
         let Some(source) = source else {
             self.update_instance_preferences(key, true, |options| options.custom_icon = None);
             return;
         };
         let data = self.paths.peek().data.clone();
-        self.local_resource_write.set(true);
         spawn_forever(async move {
             let icon = tokio::task::spawn_blocking(move || {
                 crate::instance_presentation::import_icon(&data, &source)
@@ -1891,14 +1993,14 @@ impl App {
             .context("读取实例图标的任务中断")
             .and_then(|result| result);
             match icon {
-                Ok(icon) => {
+                Ok(icon) if self.describe(&key).is_some() => {
                     self.update_instance_preferences(key, true, |options| {
                         options.custom_icon = Some(icon);
                     });
                 }
+                Ok(_) => {}
                 Err(error) => self.notify("无法设置实例图标", format!("{error:#}"), true),
             }
-            self.local_resource_write.set(false);
         });
     }
 
@@ -1924,7 +2026,7 @@ impl App {
         self.save(preferences, show_notice)
     }
 
-    pub(crate) fn rename_instance(mut self, key: InstanceKey, name: String) -> bool {
+    pub(crate) fn rename_instance(self, key: InstanceKey, name: String) -> bool {
         let name = name.trim().to_owned();
         if let Err(error) = game::validate_instance_name(&name) {
             self.notify("实例名称无效", format!("{error:#}"), true);
@@ -1949,7 +2051,11 @@ impl App {
         };
         let is_managed = managed.is_some();
         let directory = managed.unwrap_or_else(|| game::external_game_dir(&root, &key.id));
-        if self.launch_mod_repair_busy(&directory) {
+        let next = InstanceKey::new(key.source.clone(), name.clone());
+        let next_directory = game::versions_dir(&root).join(&name);
+        if self.instance_mutation_busy(&key) || self.instance_files_busy(&next_directory)
+            || !self.begin_resource_write(directory.clone())
+        {
             self.notify(
                 "暂时无法重命名实例",
                 "请等待游戏或实例资源操作结束后重试。",
@@ -1958,8 +2064,11 @@ impl App {
             return false;
         }
 
-        self.local_resource_write.set(true);
-        let next = InstanceKey::new(key.source.clone(), name.clone());
+        let reserve_destination = !paths_match(&directory, &next_directory);
+        if reserve_destination && !self.begin_resource_write(next_directory.clone()) {
+            self.end_resource_write(&directory);
+            return false;
+        }
         spawn_forever(async move {
             let result = tokio::task::spawn_blocking(move || {
                 instance_rename::rename(&root, instance, &name, is_managed)
@@ -1971,7 +2080,10 @@ impl App {
                 Ok(renamed) => self.finish_instance_rename(&key, &next, &renamed),
                 Err(error) => self.notify("无法重命名实例", format!("{error:#}"), true),
             }
-            self.local_resource_write.set(false);
+            self.end_resource_write(&directory);
+            if reserve_destination {
+                self.end_resource_write(&next_directory);
+            }
         });
         true
     }
@@ -2065,7 +2177,7 @@ impl App {
         self.instance_resource_revision += 1;
     }
 
-    pub(crate) fn remove_instance(mut self, key: InstanceKey) -> bool {
+    pub(crate) fn remove_instance(self, key: InstanceKey) -> bool {
         let result = (|| {
             let root = self.library_path(&key.source).context("找不到游戏目录")?;
             let directory = Self::managed_instance_dir(&key.source, &root, &key.id)
@@ -2075,8 +2187,7 @@ impl App {
                 })
                 .context("找不到游戏实例目录")?;
             ensure!(
-                !self.launch_mod_repair_busy(&directory)
-                    && self.resource_downloads.peek().is_empty(),
+                !self.instance_mutation_busy(&key),
                 "请等待游戏、安装或实例资源操作结束后重试。"
             );
             Ok::<_, anyhow::Error>(directory)
@@ -2088,18 +2199,21 @@ impl App {
                 return false;
             }
         };
-        self.local_resource_write.set(true);
+        if !self.begin_resource_write(directory.clone()) {
+            return false;
+        }
         spawn_forever(async move {
+            let target = directory.clone();
             let result = tokio::task::spawn_blocking(move || {
-                let parent = directory.parent().context("实例目录位置无效")?;
-                for path in [parent, directory.as_path()] {
+                let parent = target.parent().context("实例目录位置无效")?;
+                for path in [parent, target.as_path()] {
                     let metadata = fs::symlink_metadata(path).context("无法读取实例目录")?;
                     ensure!(
                         metadata.is_dir() && !startup::is_redirected(&metadata),
                         "无法将重定向的实例目录放入回收站"
                     );
                 }
-                crate::recycle_bin::recycle_directory(&directory)
+                crate::recycle_bin::recycle_directory(&target)
             })
             .await
             .context("实例移除任务中断")
@@ -2108,13 +2222,20 @@ impl App {
                 Ok(()) => self.finish_instance_removal(&key),
                 Err(error) => self.notify("无法移除实例", format!("{error:#}"), true),
             }
-            self.local_resource_write.set(false);
+            self.end_resource_write(&directory);
         });
         true
     }
 
     fn finish_instance_removal(mut self, key: &InstanceKey) {
         let mut preferences = self.preferences.peek().clone();
+        preferences.instance_preferences.retain_mut(|(entry, options)| {
+            if entry != key || !options.favorite {
+                return true;
+            }
+            options.favorite = false;
+            *options != InstancePreferences::default()
+        });
         if preferences.selected_instance().as_ref() == Some(key) {
             preferences.selected_version.clear();
         }
@@ -2172,8 +2293,9 @@ impl App {
             return;
         }
         self.java_scan.write().pending = true;
-        let root = self.paths.peek().game.clone();
-        let mut roots = vec![root.clone()];
+        let paths = self.paths.peek().clone();
+        let root = paths.game;
+        let mut roots = vec![root.clone(), paths.data];
         roots.extend(game::official_dir());
         roots.extend(
             self.preferences
@@ -2356,7 +2478,7 @@ impl App {
         fabric_api: game::FabricApiChoice,
         instance_id: String,
     ) {
-        if self.download.peek().is_some() || *self.play.peek() != PlayState::Idle {
+        if self.download.peek().is_some() {
             return;
         }
         let Some(source) = self.preferences.peek().library_source.clone() else {
@@ -2381,10 +2503,6 @@ impl App {
     }
 
     fn start_game_install(mut self, download: Download, version: Option<game::Version>) {
-        if *self.local_resource_write.peek() {
-            self.notify("正在更新实例资源", "资源操作完成后即可安装游戏。", false);
-            return;
-        }
         let Download {
             source,
             version: id,
@@ -2393,6 +2511,10 @@ impl App {
             loader_version,
             fabric_api,
         } = download.clone();
+        if self.game_install_session_active(&source, &instance_id) {
+            self.notify("实例正在运行", "退出此实例后可重新安装或修复。", false);
+            return;
+        }
         let paths = self.paths.peek().clone();
         let Some(root) = source.path(&paths.game) else {
             self.notify("无法安装游戏", "找不到所选的游戏目录。", true);
@@ -2400,17 +2522,12 @@ impl App {
         };
         if self
             .game_install_directory(&source, &instance_id)
-            .is_some_and(|path| {
-                self.resource_downloads
-                    .peek()
-                    .iter()
-                    .any(|task| task.installs_to(&path))
-            })
+            .is_some_and(|path| self.instance_files_busy(&path))
         {
             self.notify("实例正在下载资源", "资源下载完成后可修复此实例。", false);
             return;
         }
-        let options = self.preferences.peek().launch_options();
+        let options = self.preferences.peek().launch_options(&self.paths.peek());
         self.active_download_version.set(version.clone());
         self.download_result.set(None);
         self.download_progress.set(INITIAL_DOWNLOAD_PROGRESS);
@@ -2447,6 +2564,7 @@ impl App {
             .await;
 
             self.download.set(None);
+            self.refresh_installed_mcjre();
             if source == LibrarySource::Portable {
                 self.installed.set(game::installed_versions(&root));
             }
@@ -2480,16 +2598,12 @@ impl App {
     }
 
     fn repair_failed_instance(self, key: InstanceKey) {
-        if self.download.peek().is_some() || *self.play.peek() != PlayState::Idle {
+        if self.download.peek().is_some() || self.instance_session_active(&key) {
             self.notify(
                 "暂时无法修复实例",
                 "请等待当前的游戏或安装任务结束。",
                 false,
             );
-            return;
-        }
-        if *self.local_resource_write.peek() {
-            self.notify("正在更新实例资源", "资源操作完成后即可修复实例。", false);
             return;
         }
         if !self.has_managed_instance(&key.source, &key.id) {
@@ -2522,14 +2636,7 @@ impl App {
     }
 
     pub fn launch(mut self, instance: InstanceKey) {
-        if *self.local_resource_write.peek() {
-            self.notify("正在更新实例资源", "资源操作完成后即可启动游戏。", false);
-            return;
-        }
-        if *self.play.peek() != PlayState::Idle
-            || self.download.peek().is_some()
-            || !self.resource_downloads.peek().is_empty()
-        {
+        if self.launch_blocked(&instance) {
             return;
         }
         let Some(account) = self.active_account() else {
@@ -2557,32 +2664,61 @@ impl App {
             InstanceMemory::Automatic => true,
             InstanceMemory::Manual(_) => false,
         };
-        let modded = automatic_memory
-            && self
-                .describe(&instance)
-                .is_some_and(|game| game.loader != LoaderKind::Vanilla);
-        let managed = instance.source == LibrarySource::Portable
-            || Self::managed_instance_dir(&instance.source, &game_root, &instance.id).is_some();
-        self.launch_failure.set(None);
-        self.play.set(PlayState::Starting(instance.id.clone()));
+        let description = self.describe(&instance);
+        let modded = description.as_ref().is_some_and(|game| game.loader != LoaderKind::Vanilla);
+        let game_version = description.as_ref().map(|game| game.game_version.clone())
+            .unwrap_or_else(|| instance.id.clone());
+        let managed_dir = Self::managed_instance_dir(&instance.source, &game_root, &instance.id);
+        let managed = instance.source == LibrarySource::Portable || managed_dir.is_some();
+        let game_dir = managed_dir.unwrap_or_else(|| game::external_game_dir(&game_root, &instance.id));
+        let version_dir = self.game_install_directory(&instance.source, &instance.id)
+            .unwrap_or_else(|| game::versions_dir(&game_root).join(&instance.id));
+        let mut options = preferences.launch_options(&paths);
+        if let Some(java) = overrides.java {
+            options.java_path = java;
+        }
+        if let InstanceMemory::Manual(memory_mb) = overrides.memory {
+            options.memory_mb = memory_mb.clamp(1024, 32768);
+        } else if automatic_memory {
+            options.memory_mb = crate::memory::automatic_memory_mb(modded);
+        }
+        let name = description.and_then(|item| item.name)
+            .unwrap_or_else(|| instance.id.clone());
+        if self.launch_failure.peek().as_ref().is_some_and(|failure| failure.instance == instance) {
+            self.launch_failure.set(None);
+        }
+        let (control, mut commands) = SessionControl::channel();
+        self.sessions.write().push(InstanceSession {
+            control,
+            key: instance.clone(),
+            name,
+            username: account.name,
+            memory_mb: options.memory_mb,
+            game_dir,
+            version_dir,
+            java: None,
+            state: InstanceSessionState::Starting(game::Progress {
+                stage: "准备登录凭据",
+                done: 0,
+                total: 5,
+            }),
+        });
         spawn_forever(async move {
-            let result = async {
+            let app = self;
+            let report = |progress| app.set_instance_session_state(
+                &instance, InstanceSessionState::Starting(progress),
+            );
+            let Some(result) = commands.prepare(async {
                 let credentials = account
                     .id
                     .credentials(&paths.data)
                     .await
                     .context("获取游戏登录凭据失败")?;
-                let mut options = preferences.launch_options();
-                if let Some(java) = overrides.java {
-                    options.java_path = java;
-                }
-                if let InstanceMemory::Manual(memory_mb) = overrides.memory {
-                    options.memory_mb = memory_mb.clamp(1024, 32768);
-                } else if automatic_memory {
-                    options.memory_mb = crate::memory::automatic_memory_mb(modded);
+                if let Some(session) = self.sessions.write().iter_mut().find(|session| session.key == instance) {
+                    session.username.clone_from(&credentials.username);
                 }
                 if managed {
-                    game::launch(&game_root, &instance.id, &options, &credentials).await
+                    game::launch(&game_root, &instance.id, &options, &credentials, report).await
                 } else {
                     game::launch_external(
                         &paths.game,
@@ -2590,31 +2726,53 @@ impl App {
                         &instance.id,
                         &options,
                         &credentials,
+                        report,
                     )
                     .await
                 }
-            }
-            .await;
+            }).await else {
+                self.sessions.write().retain(|session| session.key != instance);
+                self.refresh_installed_mcjre();
+                return;
+            };
             let failure = match result {
                 Ok(mut game) => {
+                    self.refresh_installed_mcjre();
+                    if let Some(session) = self.sessions.write().iter_mut().find(|session| session.key == instance) {
+                        session.game_dir.clone_from(&game.game_dir);
+                        session.java = Some(game.java);
+                    }
                     let log_path = game.log_path;
                     self.last_log.set(Some(log_path.clone()));
-                    self.play.set(PlayState::Running(instance.id.clone()));
+                    report(game::Progress { stage: "等待游戏初始化", done: 4, total: 5 });
                     if let Some(warning) = game.warning.take() {
-                        self.notify("公共数据包同步失败", warning, true);
+                        self.notify("游戏启动提示", warning, true);
                     }
-                    self.home_override.set(None);
+                    if self.home_override.peek().as_ref() == Some(&instance) {
+                        self.home_override.set(None);
+                    }
                     self.last_played.set(Some(instance.clone()));
                     let mut preferences = self.preferences.peek().clone();
                     preferences.last_launched_version = Some(instance.id.clone());
                     preferences.last_launched_source = instance.source.clone();
                     self.save(preferences, false);
-                    let error = match game.child.wait().await {
-                        Ok(status) if status.success() => {
-                            self.play.set(PlayState::Idle);
-                            return;
-                        }
-                        Ok(status) => status.to_string(),
+                    let mut tracker = SessionTracker::new(log_path.clone(), game.game_dir.clone());
+                    if let Some(pid) = game.child.id() {
+                        tracker = tracker.with_process(pid, game_version);
+                    }
+                    let exit = commands.monitor(
+                        game.child,
+                        tracker,
+                        |activity, frozen| app.set_instance_session_state(
+                            &instance, InstanceSessionState::Running { activity, frozen },
+                        ),
+                        |title, error| app.notify(title, format!("{}：{error}", instance.id), true),
+                    ).await;
+                    self.sessions.write().retain(|session| session.key != instance);
+                    let error = match exit {
+                        Ok(None) => return,
+                        Ok(Some(status)) if status.success() => return,
+                        Ok(Some(status)) => status.to_string(),
                         Err(error) => error.to_string(),
                     };
                     let (game_dir, started_at, read_path) =
@@ -2626,12 +2784,21 @@ impl App {
                     .unwrap_or_default();
                     (error, output, Some(log_path))
                 }
-                Err(error) => (format!("{error:#}"), String::new(), None),
+                Err(error) => {
+                    self.sessions.write().retain(|session| session.key != instance);
+                    (format!("{error:#}"), String::new(), None)
+                }
             };
-            self.play.set(PlayState::Idle);
             let (error, output, log) = failure;
             self.show_launch_failure(instance, &error, &output, log);
         });
+    }
+
+    fn set_instance_session_state(mut self, key: &InstanceKey, state: InstanceSessionState) {
+        let changed = self.sessions.peek().iter().any(|session| &session.key == key && session.state != state);
+        if changed && let Some(session) = self.sessions.write().iter_mut().find(|session| &session.key == key) {
+            session.state = state;
+        }
     }
 
     fn show_launch_failure(
@@ -2665,7 +2832,9 @@ impl App {
             }
             _ => {}
         }
+        static NEXT_FAILURE: AtomicU64 = AtomicU64::new(0);
         self.launch_failure.set(Some(LaunchFailure {
+            id: NEXT_FAILURE.fetch_add(1, Ordering::Relaxed),
             instance,
             diagnosis,
             log,
@@ -2686,7 +2855,7 @@ impl App {
                 .is_some_and(|instance| instance.loader == LoaderKind::Fabric)
     }
 
-    pub(crate) fn check_launch_mod_dependencies(mut self) {
+    pub(crate) fn check_launch_mod_dependencies(self) {
         let Some(failure) = self.launch_failure.peek().clone() else {
             return;
         };
@@ -2705,19 +2874,18 @@ impl App {
             self.launch_failure_directory(&failure.instance)
                 .map(|directory| (instance, directory))
         }) else {
-            self.set_launch_mod_repair(LaunchModRepair::Failed("找不到此实例的游戏目录。".into()));
+            self.set_launch_mod_repair(failure.id, LaunchModRepair::Failed("找不到此实例的游戏目录。".into()));
             return;
         };
-        if self.launch_mod_repair_busy(&directory) {
-            self.set_launch_mod_repair(LaunchModRepair::Failed(
+        if self.instance_mutation_busy(&failure.instance) || !self.begin_resource_write(directory.clone()) {
+            self.set_launch_mod_repair(failure.id, LaunchModRepair::Failed(
                 "请等待游戏或实例资源操作结束后重试。".into(),
             ));
             return;
         }
 
         let cache = self.paths.peek().cache.clone();
-        self.local_resource_write.set(true);
-        self.set_launch_mod_repair(LaunchModRepair::Checking("正在读取模组依赖…".into()));
+        self.set_launch_mod_repair(failure.id, LaunchModRepair::Checking("正在读取模组依赖…".into()));
         spawn_forever(async move {
             let result = if let Some(plan) = failure.checked_plan
                 && plan.still_current(&directory, &instance).await
@@ -2731,13 +2899,13 @@ impl App {
                     &failure.diagnosis.mod_repairs,
                     &failure.diagnosis.mod_repair_alternative,
                     |message| {
-                        self.set_launch_mod_repair(LaunchModRepair::Checking(message.to_owned()));
+                        self.set_launch_mod_repair(failure.id, LaunchModRepair::Checking(message.to_owned()));
                     },
                 )
                 .await
             };
-            self.local_resource_write.set(false);
-            self.set_launch_mod_repair(match result {
+            self.end_resource_write(&directory);
+            self.set_launch_mod_repair(failure.id, match result {
                 Ok(plan) => LaunchModRepair::Ready(plan),
                 Err(error) => LaunchModRepair::Failed(format!("{error:#}")),
             });
@@ -2755,10 +2923,10 @@ impl App {
             self.launch_failure_directory(&failure.instance)
                 .map(|directory| (instance, directory))
         }) else {
-            self.set_launch_mod_repair(LaunchModRepair::Failed("找不到此实例的游戏目录。".into()));
+            self.set_launch_mod_repair(failure.id, LaunchModRepair::Failed("找不到此实例的游戏目录。".into()));
             return;
         };
-        if self.launch_mod_repair_busy(&directory) {
+        if self.instance_mutation_busy(&failure.instance) || !self.begin_resource_write(directory.clone()) {
             self.notify(
                 "暂时无法替换模组",
                 "请等待游戏或实例资源操作结束后重试。",
@@ -2766,14 +2934,13 @@ impl App {
             );
             return;
         }
-        self.local_resource_write.set(true);
-        self.set_launch_mod_repair(LaunchModRepair::Applying("正在下载兼容模组…".into()));
+        self.set_launch_mod_repair(failure.id, LaunchModRepair::Applying("正在下载兼容模组…".into()));
         spawn_forever(async move {
             let result = mod_repair::apply(plan, &directory, &instance, |message| {
-                self.set_launch_mod_repair(LaunchModRepair::Applying(message.to_owned()));
+                self.set_launch_mod_repair(failure.id, LaunchModRepair::Applying(message.to_owned()));
             })
             .await;
-            self.local_resource_write.set(false);
+            self.end_resource_write(&directory);
             let status = match result {
                 Ok(mods) => {
                     self.instance_resource_revision += 1;
@@ -2791,19 +2958,8 @@ impl App {
                 }
                 Err(error) => LaunchModRepair::Failed(format!("{error:#}")),
             };
-            self.set_launch_mod_repair(status);
+            self.set_launch_mod_repair(failure.id, status);
         });
-    }
-
-    fn launch_mod_repair_busy(self, directory: &Path) -> bool {
-        *self.play.peek() != PlayState::Idle
-            || *self.local_resource_write.peek()
-            || self.download.peek().is_some()
-            || self
-                .resource_downloads
-                .peek()
-                .iter()
-                .any(|task| task.installs_to(directory))
     }
 
     pub(crate) fn close_launch_mod_repair(mut self) {
@@ -2824,8 +2980,8 @@ impl App {
             .set(Some((instance, LaunchSettingsSection::ModTrash)));
     }
 
-    fn set_launch_mod_repair(mut self, repair: LaunchModRepair) {
-        if let Some(failure) = self.launch_failure.write().as_mut() {
+    fn set_launch_mod_repair(mut self, id: u64, repair: LaunchModRepair) {
+        if let Some(failure) = self.launch_failure.write().as_mut().filter(|failure| failure.id == id) {
             match &repair {
                 LaunchModRepair::Ready(plan) => failure.checked_plan = Some(plan.clone()),
                 LaunchModRepair::Failed(_) | LaunchModRepair::Succeeded { .. } => {
@@ -2945,10 +3101,7 @@ impl App {
     }
 
     pub fn sign_in(mut self) {
-        if *self.signing_in.peek()
-            || self.microsoft_account.peek().is_some()
-            || matches!(&*self.play.peek(), PlayState::Starting(_))
-        {
+        if *self.signing_in.peek() || self.microsoft_account.peek().is_some() {
             return;
         }
         self.signing_in.set(true);
@@ -2988,9 +3141,6 @@ impl App {
     }
 
     pub fn sign_out(mut self) {
-        if matches!(&*self.play.peek(), PlayState::Starting(_)) {
-            return;
-        }
         match auth::logout(&self.paths.peek().data) {
             Ok(()) => {
                 self.microsoft_account.set(None);
@@ -3004,6 +3154,23 @@ impl App {
         }
     }
 
+    fn queue_file_download(
+        &mut self,
+        filename: String,
+        java_major: Option<u32>,
+        initial: TransferProgress,
+    ) -> (u64, Signal<TransferProgress>) {
+        let id = NEXT_RESOURCE_DOWNLOAD_ID.fetch_add(1, Ordering::Relaxed);
+        let progress = Signal::new_in_scope(initial, self.file_downloads.origin_scope());
+        self.file_downloads.write().push(FileDownload {
+            id,
+            filename,
+            java_major,
+            progress,
+        });
+        (id, progress)
+    }
+
     pub(crate) fn download_file(mut self, input: &str) -> Result<()> {
         let url = resources::file_download_url(input)?;
         let directory = self
@@ -3012,16 +3179,11 @@ impl App {
             .file_download_directory
             .clone()
             .unwrap_or_else(|| self.paths.peek().cache.join("Downloads"));
-        let id = NEXT_RESOURCE_DOWNLOAD_ID.fetch_add(1, Ordering::Relaxed);
-        let mut progress = Signal::new_in_scope(
+        let (id, mut progress) = self.queue_file_download(
+            url.host_str().unwrap_or_default().to_owned(),
+            None,
             TransferProgress::default(),
-            self.file_downloads.origin_scope(),
         );
-        self.file_downloads.write().push(FileDownload {
-            id,
-            filename: url.host_str().unwrap_or_default().to_owned(),
-            progress,
-        });
         spawn_forever(async move {
             let mut downloads = self.file_downloads;
             let result = resources::download_link(

@@ -104,8 +104,10 @@ pub(super) fn TextInput(
 pub(super) fn NumberInput(
     class: Option<String>,
     oninput: EventHandler<FormEvent>,
-    #[props(extends = GlobalAttributes, extends = input)] attributes: Vec<Attribute>,
+    onblur: Option<EventHandler<FocusEvent>>,
+    #[props(extends = GlobalAttributes, extends = input)] mut attributes: Vec<Attribute>,
 ) -> Element {
+    attributes.extend(onblur.map(dioxus_elements::onblur));
     rsx! { input { class: control_class("field", class), r#type: "number", autocomplete: "off", oninput, ..attributes } }
 }
 
@@ -116,11 +118,13 @@ pub(super) fn NumberField(
     min: &'static str,
     max: &'static str,
     value: String,
+    #[props(default)] invalid: bool,
     oninput: EventHandler<FormEvent>,
+    onblur: EventHandler<FocusEvent>,
 ) -> Element {
     rsx! {
         div { class: "number-field",
-            NumberInput { aria_label, min, max, value, oninput }
+            NumberInput { aria_label, min, max, value, aria_invalid: invalid, oninput, onblur }
             span { aria_hidden: true, "{unit}" }
         }
     }

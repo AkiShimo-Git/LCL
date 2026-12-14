@@ -27,7 +27,9 @@ use tokio::{
 };
 
 mod download_source;
+mod mcjre;
 mod modpack;
+mod vanilla_agent;
 pub use download_source::DownloadSource;
 pub(crate) use modpack::valid_component as valid_file_component;
 
@@ -104,8 +106,10 @@ pub struct Progress {
 #[derive(Clone)]
 pub struct LaunchOptions {
     pub java_path: String,
+    pub data_dir: PathBuf,
     pub memory_mb: u32,
     pub download_source: DownloadSource,
+    pub vanilla_optimized_launch: bool,
 }
 
 pub struct Credentials {
@@ -123,6 +127,7 @@ pub struct RunningGame {
     pub game_dir: PathBuf,
     pub started_at: SystemTime,
     pub warning: Option<String>,
+    pub java: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -1161,7 +1166,15 @@ async fn install_game_files(
         &mut report,
     )
     .await?;
-    let java = ensure_java(root, &client, &metadata.java_version, options, &mut report).await?;
+    let java = ensure_java(
+        root,
+        None,
+        &client,
+        &metadata.java_version,
+        options,
+        &mut report,
+    )
+    .await?;
 
     if let Some(loader_version) = &description.loader_version {
         report(Progress {
@@ -1627,7 +1640,9 @@ pub async fn launch(
     id: &str,
     options: &LaunchOptions,
     credentials: &Credentials,
+    mut report: impl FnMut(Progress),
 ) -> Result<RunningGame> {
+    report(Progress { stage: "读取实例配置", done: 1, total: 5 });
     let (instance, description) = installed_instance(root, id).context("请先安装游戏实例")?;
     validate_launch(options, credentials)?;
 
@@ -1648,12 +1663,14 @@ pub async fn launch(
     } else {
         None
     };
+    report(Progress { stage: "准备 Java", done: 2, total: 5 });
     let java = ensure_java(
         root,
+        None,
         &http_client()?,
         &metadata.java_version,
         options,
-        &mut |_| {},
+        &mut report,
     )
     .await?;
     let game = instance;
@@ -1682,13 +1699,13 @@ pub async fn launch(
             classpath.push(safe_join(&libraries, &artifact.path)?);
         }
     }
-    let client_jar = match (&loader_profile, description.loader) {
+    let launch_jar = match (&loader_profile, description.loader) {
         (Some((profile, _)), LoaderKind::Forge | LoaderKind::NeoForge) => {
             forge_launch_jar(&game, profile)?
         }
-        _ => client_jar,
+        _ => client_jar.clone(),
     };
-    classpath.push(client_jar);
+    classpath.push(launch_jar);
     ensure!(
         classpath.iter().all(|path| path.is_file()),
         "游戏文件缺失，请检查实例是否完整"
@@ -1699,6 +1716,7 @@ pub async fn launch(
         .unwrap_or(&metadata.id);
     spawn_game(
         &metadata,
+        &description,
         version,
         &java,
         &LaunchPaths {
@@ -1707,10 +1725,12 @@ pub async fn launch(
             assets,
             libraries,
             natives,
+            client_jar,
             classpath,
         },
         options,
         credentials,
+        &mut report,
     )
     .await
 }
@@ -1734,23 +1754,33 @@ struct LaunchPaths {
     libraries: PathBuf,
     natives: PathBuf,
     logs: PathBuf,
+    client_jar: PathBuf,
     classpath: Vec<PathBuf>,
 }
 
 async fn spawn_game(
     metadata: &VersionMetadata,
+    instance: &Instance,
     version: &str,
     java: &Path,
     paths: &LaunchPaths,
     options: &LaunchOptions,
     credentials: &Credentials,
+    report: &mut impl FnMut(Progress),
 ) -> Result<RunningGame> {
+    report(Progress { stage: "准备游戏文件", done: 3, total: 5 });
     let classpath = env::join_paths(&paths.classpath).context("游戏目录含有不支持的字符")?;
     fs::create_dir_all(&paths.game).await?;
     fs::create_dir_all(&paths.natives).await?;
     fs::create_dir_all(&paths.logs).await?;
+    static NEXT_LOG: AtomicU64 = AtomicU64::new(0);
+    let started_at = SystemTime::now();
+    let timestamp = started_at.duration_since(UNIX_EPOCH)?.as_millis();
+    let serial = NEXT_LOG.fetch_add(1, Ordering::Relaxed);
+    let log_path = paths.logs.join(format!("lcl-{timestamp}-{}-{serial}.log", std::process::id()));
+    let quick_play = std::path::absolute(log_path.with_extension("quickplay.json"))?;
     let game_dir = paths.game.clone();
-    let warning = tokio::task::spawn_blocking(move || crate::datapacks::sync(&game_dir))
+    let mut warning = tokio::task::spawn_blocking(move || crate::datapacks::sync(&game_dir))
         .await
         .context("同步公共数据包任务中断")
         .and_then(|result| result)
@@ -1824,6 +1854,7 @@ async fn spawn_game(
         ("launcher_version", env!("CARGO_PKG_VERSION").to_string()),
         ("classpath", classpath.to_string_lossy().into_owned()),
         ("classpath_separator", ";".to_string()),
+        ("quickPlayPath", quick_play.to_string_lossy().into_owned()),
     ]);
 
     let mut command = java_command(java);
@@ -1837,6 +1868,24 @@ async fn spawn_game(
             .arg(&classpath);
     }
     command.args(expand_arguments(&metadata.arguments.jvm, &substitutions)?);
+    if options.vanilla_optimized_launch
+        && vanilla_agent::supports(instance, metadata.java_version.major_version)
+    {
+        match vanilla_agent::prepare(&options.data_dir, &paths.client_jar, java).await {
+            Ok(agent) => {
+                command.arg(vanilla_agent::argument(&agent));
+            }
+            Err(error) => {
+                let detail = format!("原版优化启动未启用：{error:#}");
+                if let Some(warning) = &mut warning {
+                    warning.push('\n');
+                    warning.push_str(&detail);
+                } else {
+                    warning = Some(detail);
+                }
+            }
+        }
+    }
     if let Some(logging) = &metadata.logging {
         let path = safe_join(&paths.assets.join("log_configs"), &logging.client.file.id)?;
         substitutions.insert("path", path.to_string_lossy().into_owned());
@@ -1850,24 +1899,34 @@ async fn spawn_game(
     }
     command.args(expand_arguments(&metadata.arguments.game, &substitutions)?);
 
-    let started_at = SystemTime::now();
-    let timestamp = started_at.duration_since(UNIX_EPOCH)?.as_millis();
-    let log_path = paths
-        .logs
-        .join(format!("lcl-{timestamp}-{}.log", std::process::id()));
+    let game_dir = paths.game.clone();
+    let client_jar = paths.client_jar.clone();
+    let asset_index = safe_join(
+        &paths.assets.join("indexes"),
+        &format!("{}.json", metadata.asset_index.id),
+    );
+    let language_setup = tokio::task::spawn_blocking(move || {
+        crate::instance_pack::initialize_language(&game_dir, &asset_index?, &client_jar)
+    })
+    .await
+    .context("初始化游戏语言任务中断")
+    .and_then(|result| result);
+
     let log = OpenOptions::new()
         .create_new(true)
         .append(true)
         .open(&log_path)?;
     if let Some(warning) = &warning {
-        use std::io::Write;
-
         let _ = writeln!(&log, "[LCL] {warning}");
+    }
+    if let Err(error) = language_setup {
+        let _ = writeln!(&log, "[LCL] 初始化游戏语言失败：{error:#}");
     }
     command
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log));
+    report(Progress { stage: "启动 Java 进程", done: 4, total: 5 });
     let child = command.spawn().context("无法启动 Minecraft 的 Java 进程")?;
     Ok(RunningGame {
         child,
@@ -1875,6 +1934,7 @@ async fn spawn_game(
         game_dir: paths.game.clone(),
         started_at,
         warning,
+        java: java.to_owned(),
     })
 }
 
@@ -2237,14 +2297,19 @@ async fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
 }
 
 fn rules_allow(rules: &[Rule]) -> bool {
+    rules_allow_with_quick_play(rules, false)
+}
+
+fn rules_allow_with_quick_play(rules: &[Rule], quick_play: bool) -> bool {
     if rules.is_empty() {
         return true;
     }
     rules
         .iter()
         .rfind(|rule| {
-            // The launcher enables no optional game features, such as quick play.
-            rule.features.values().all(|enabled| !enabled)
+            rule.features.iter().all(|(feature, enabled)| {
+                (quick_play && feature == "has_quick_plays_support") == *enabled
+            })
                 && rule.os.as_ref().is_none_or(|os| {
                     os.name.as_deref().is_none_or(|name| name == "windows")
                         && os.arch.as_deref().is_none_or(|arch| matches!(arch, "amd64" | "x86_64" | "x64"))
@@ -2265,7 +2330,8 @@ fn expand_arguments(
     for argument in template {
         let values = match argument {
             ConditionalArgument::Literal(value) => std::slice::from_ref(value),
-            ConditionalArgument::Conditional { rules, value } if rules_allow(rules) => {
+            ConditionalArgument::Conditional { rules, value }
+                if rules_allow_with_quick_play(rules, substitutions.contains_key("quickPlayPath")) => {
                 match value {
                     ArgumentValue::Single(value) => std::slice::from_ref(value),
                     ArgumentValue::Multiple(values) => values,
@@ -2433,7 +2499,7 @@ async fn fetch_from_source(
     }
     fs::create_dir_all(path.parent().context("下载文件缺少目录")?).await?;
     for (attempt, url) in download_source.urls(url).cycle().take(3).enumerate() {
-        match transfer(client, url.as_ref(), hash, size, path).await {
+        match transfer::<Sha1>(client, url.as_ref(), hash, size, path, |_| {}).await {
             Ok(()) => return Ok(()),
             Err(error) if attempt == 2 => return Err(error),
             _ => tokio::time::sleep(Duration::from_millis(400 * (1 << attempt))).await,
@@ -2443,6 +2509,13 @@ async fn fetch_from_source(
 }
 
 pub(crate) async fn verify_file(path: &Path, hash: &str, size: Option<u64>) -> Result<bool> {
+    verify_file_digest::<Sha1>(path, hash, size).await
+}
+
+async fn verify_file_digest<D: Digest>(path: &Path, hash: &str, size: Option<u64>) -> Result<bool>
+where
+    sha1::digest::Output<D>: std::fmt::LowerHex,
+{
     let mut cached = match fs::File::open(path).await {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -2452,7 +2525,7 @@ pub(crate) async fn verify_file(path: &Path, hash: &str, size: Option<u64>) -> R
     if size.is_some_and(|expected| actual_size != expected) {
         return Ok(false);
     }
-    let mut sha = Sha1::new();
+    let mut sha = D::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let bytes = cached.read(&mut buffer).await?;
@@ -2479,13 +2552,17 @@ impl Drop for TemporaryFile {
     }
 }
 
-async fn transfer(
+async fn transfer<D: Digest>(
     client: &Client,
     url: &str,
     hash: &str,
     size: Option<u64>,
     path: &Path,
-) -> Result<()> {
+    mut report: impl FnMut(u64),
+) -> Result<()>
+where
+    sha1::digest::Output<D>: std::fmt::LowerHex,
+{
     let mut response = client.get(url).send().await?.error_for_status()?;
     let partial = TemporaryFile::beside(path);
     let mut file = fs::OpenOptions::new()
@@ -2493,7 +2570,7 @@ async fn transfer(
         .write(true)
         .open(&partial.0)
         .await?;
-    let mut sha = Sha1::new();
+    let mut sha = D::new();
     let mut received = 0u64;
     while let Some(chunk) = response.chunk().await? {
         received += chunk.len() as u64;
@@ -2503,6 +2580,7 @@ async fn transfer(
         );
         sha.update(&chunk);
         file.write_all(&chunk).await?;
+        report(received);
     }
     ensure!(
         size.is_none_or(|expected| received == expected),
@@ -2510,7 +2588,7 @@ async fn transfer(
     );
     ensure!(
         format!("{:x}", sha.finalize()).eq_ignore_ascii_case(hash),
-        "下载文件的 SHA-1 校验失败"
+        "下载文件的哈希校验失败"
     );
     file.flush().await?;
     drop(file);
@@ -2553,8 +2631,48 @@ fn extract_natives(root: &Path, archives: Vec<(PathBuf, Vec<String>)>) -> Result
     Ok(())
 }
 
+pub(crate) use mcjre::McjreRelease;
+
+pub(crate) async fn mcjre_catalog(data: &Path) -> Result<Vec<McjreRelease>> {
+    mcjre::catalog(data, &http_client()?).await
+}
+
+pub(crate) fn refresh_mcjre_installation(data: &Path, release: &mut McjreRelease) {
+    mcjre::refresh_installed(data, release);
+}
+
+pub(crate) fn uses_mcjre_runtime(data: &Path, major: u32, java: &Path) -> bool {
+    mcjre::uses_runtime(data, major, java)
+}
+
+pub(crate) async fn mcjre_agent_update(data: &Path) -> Result<Option<(String, String)>> {
+    let Some(installed) = vanilla_agent::installed_version(data) else {
+        return Ok(None);
+    };
+    let available = vanilla_agent::available_version().await?;
+    Ok(available
+        .filter(|version| semver::Version::parse(version).ok().zip(semver::Version::parse(&installed).ok()).is_some_and(|(available, installed)| available > installed))
+        .map(|available| (installed, available)))
+}
+
+pub(crate) async fn install_mcjre_agent(data: &Path, version: &str) -> Result<()> {
+    vanilla_agent::install_version(data, version).await
+}
+
+pub(crate) async fn download_mcjre(
+    data: &Path,
+    major: u32,
+    fingerprint: &str,
+    mut report: impl FnMut(Progress),
+) -> Result<PathBuf> {
+    mcjre::install(data, &http_client()?, major, Some(fingerprint), &mut report)
+        .await?
+        .with_context(|| format!("MCJRE 没有提供 Windows x64 的 Java {major}"))
+}
+
 async fn ensure_java(
     root: &Path,
+    external_root: Option<&Path>,
     client: &Client,
     required: &JavaVersion,
     options: &LaunchOptions,
@@ -2577,6 +2695,31 @@ async fn ensure_java(
         return Ok(path);
     }
 
+    let optimized_error =
+        match mcjre::ensure(&options.data_dir, client, required.major_version, report).await {
+            Ok(Some(java)) => return Ok(java),
+            Ok(None) => None,
+            Err(error) => Some(error),
+        };
+    if let Some(external_root) = external_root
+        && let Some(java) = external_game::external_java(external_root, required).await?
+    {
+        return Ok(java);
+    }
+    let result = ensure_standard_java(root, client, required, options.download_source, report).await;
+    match optimized_error {
+        Some(error) => result.with_context(|| format!("优化版 Java 不可用：{error:#}")),
+        None => result,
+    }
+}
+
+async fn ensure_standard_java(
+    root: &Path,
+    client: &Client,
+    required: &JavaVersion,
+    download_source: DownloadSource,
+    report: &mut impl FnMut(Progress),
+) -> Result<PathBuf> {
     let component = safe_join(&root.join("runtime"), &required.component)?;
     let available = std::fs::read_dir(&component)
         .into_iter()
@@ -2609,8 +2752,7 @@ async fn ensure_java(
         done: 0,
         total: 1,
     });
-    let index: HashMap<String, HashMap<String, Vec<RuntimeRelease>>> = options
-        .download_source
+    let index: HashMap<String, HashMap<String, Vec<RuntimeRelease>>> = download_source
         .json(client, RUNTIME_INDEX)
         .await
         .context("读取 Mojang Java 运行时清单失败")?;
@@ -2648,7 +2790,7 @@ async fn ensure_java(
             RuntimeFile::Link => bail!("Java 运行时包含不支持的符号链接"),
         }
     }
-    download_batch(options.download_source, client, files, "下载 Java", report).await?;
+    download_batch(download_source, client, files, "下载 Java", report).await?;
     let java = runtime.join("bin").join("java.exe");
     ensure!(
         matches_java(&java, required.major_version).await,

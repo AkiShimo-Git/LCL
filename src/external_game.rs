@@ -127,10 +127,13 @@ pub async fn launch_external(
     id: &str,
     options: &LaunchOptions,
     credentials: &Credentials,
+    mut report: impl FnMut(Progress),
 ) -> Result<RunningGame> {
+    report(Progress { stage: "读取实例配置", done: 1, total: 5 });
     validate_launch(options, credentials)?;
     let root = std::path::absolute(game_root).context("Minecraft 游戏目录无效")?;
     let (chain, jar) = resolve_version(&root, id)?;
+    let description = describe_version(id, &chain);
     let metadata = merge_metadata(id, chain)?;
     let libraries = root.join("libraries");
     let assets = root.join("assets");
@@ -172,7 +175,7 @@ pub async fn launch_external(
         jar.is_file(),
         "Minecraft {id} 缺少客户端文件，请在原启动器中修复"
     );
-    classpath.push(jar);
+    classpath.push(jar.clone());
 
     let cache_key = format!("{:x}", Sha1::digest(root.as_os_str().as_encoded_bytes()));
     let cache = data_root.join("external").join(cache_key);
@@ -183,26 +186,19 @@ pub async fn launch_external(
             .await
             .context("原生库解压任务中断")??;
     }
-    let java = if options.java_path.trim().is_empty() {
-        external_java(&root, &metadata.java_version).await?
-    } else {
-        None
-    };
-    let java = match java {
-        Some(java) => java,
-        None => {
-            ensure_java(
-                data_root,
-                &http_client()?,
-                &metadata.java_version,
-                options,
-                &mut |_| {},
-            )
-            .await?
-        }
-    };
+    report(Progress { stage: "准备 Java", done: 2, total: 5 });
+    let java = ensure_java(
+        data_root,
+        Some(&root),
+        &http_client()?,
+        &metadata.java_version,
+        options,
+        &mut report,
+    )
+    .await?;
     spawn_game(
         &metadata,
+        &description,
         id,
         &java,
         &LaunchPaths {
@@ -211,10 +207,12 @@ pub async fn launch_external(
             libraries,
             natives,
             logs: cache.join("logs"),
+            client_jar: jar,
             classpath,
         },
         options,
         credentials,
+        &mut report,
     )
     .await
 }
@@ -416,7 +414,7 @@ fn merge_metadata(id: &str, chain: Vec<ExternalVersion>) -> Result<VersionMetada
     Ok(metadata)
 }
 
-async fn external_java(root: &Path, runtime: &JavaVersion) -> Result<Option<PathBuf>> {
+pub(super) async fn external_java(root: &Path, runtime: &JavaVersion) -> Result<Option<PathBuf>> {
     let mut dirs = vec![root.join("runtime")];
     if let Some(appdata) = env::var_os("LOCALAPPDATA") {
         dirs.push(

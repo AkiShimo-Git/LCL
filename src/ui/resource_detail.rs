@@ -8,7 +8,7 @@ use super::{
     resource_category, resource_title,
 };
 use crate::{
-    app::{App, Catalog, PlayState, ResourceInstallTarget},
+    app::{App, Catalog, ResourceInstallTarget},
     game,
     resources::{
         self, Project, ProjectDependency, ProjectDetails, ProjectMember, Release, ResourceFile,
@@ -606,7 +606,7 @@ fn InstallDialog(
         && if package {
             package_library.is_some() && name_error.is_none()
         } else {
-            (app.play)() == PlayState::Idle && !(app.local_resource_write)()
+            target.is_some_and(|target| !app.local_resource_busy(&target.game_dir))
         };
     let project_title = resource_title(&project).into_owned();
     let auto_name = if package {

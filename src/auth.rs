@@ -342,9 +342,12 @@ pub fn logout(root: &Path) -> Result<()> {
 }
 
 fn http_client() -> Result<Client> {
-    Client::builder()
+    let builder = Client::builder()
         .timeout(Duration::from_secs(20))
-        .redirect(Policy::none())
+        .redirect(Policy::none());
+    #[cfg(target_os = "android")]
+    let builder = builder.use_preconfigured_tls(crate::android_tls()?);
+    builder
         .build()
         .context("无法初始化登录网络连接")
 }
@@ -616,7 +619,12 @@ fn dpapi(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     Ok(result)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+fn dpapi(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
+    crate::android_crypt(bytes, encrypt)
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 fn dpapi(_bytes: &[u8], _encrypt: bool) -> Result<Vec<u8>> {
     bail!("此版本的登录会话存储需要 Windows")
 }

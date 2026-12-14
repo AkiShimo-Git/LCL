@@ -11,7 +11,7 @@ use tokio::time::sleep;
 
 use crate::{
     app::{
-        AccountEntry, AccountId, App, Catalog, InstanceKey, LibrarySource, Notice, Page, PlayState,
+        AccountEntry, AccountId, App, Catalog, InstanceKey, LibrarySource, Notice, Page,
         Preferences, ResourceDownload, StartupAnimation, TransferProgress,
     },
     game::{self, DownloadSource, FabricApiChoice},
@@ -29,18 +29,22 @@ mod instance_resources;
 mod instance_settings;
 mod java_picker;
 mod launch_failure;
+mod mcjre_update;
 mod more;
 mod resource_detail;
+mod running_instances;
 use controls::{
     BackButton, Button, ButtonVariant, ConfirmDialog, DismissLayer, Form, IconButton, Label, NumberField,
     PageHeading, PageTab, PageTabs, Pagination, PickerItem, PickerMenu, PickerTrigger, Progress,
-    SearchInput, SegmentOption, SegmentedControl, Select, SelectOption, TextInput,
+    SearchInput, SegmentOption, SegmentedControl, Select, SelectOption, Switch, TextInput,
 };
 use instance_settings::InstanceSettings;
-use java_picker::JavaPicker;
+use java_picker::{JavaDownloadSetting, JavaPicker};
 use launch_failure::LaunchFailureModal;
+use mcjre_update::{McjreUpdateModal, McjreUpdateSetting};
 use more::More;
 use resource_detail::ResourceDetail;
+use running_instances::{QuickLaunchAction, RunningInstances};
 
 #[component]
 pub fn Launcher() -> Element {
@@ -198,7 +202,11 @@ fn LauncherApp(
             AccountOverlay { app }
             if !loading {
                 NoticeLayer { app }
-                LaunchFailureModal { app }
+                if app.launch_failure.read().is_some() {
+                    LaunchFailureModal { app }
+                } else {
+                    McjreUpdateModal { app }
+                }
             }
         }
     }
@@ -448,6 +456,17 @@ fn NavButton(app: App, item: Page, active: bool, on_hover: EventHandler<()>) -> 
 
 #[component]
 fn Home(app: App) -> Element {
+    let latest_session = use_memo(move || {
+        use crate::app::InstanceSessionState;
+
+        let sessions = app.sessions.read();
+        sessions
+            .iter()
+            .rfind(|session| matches!(session.state, InstanceSessionState::Running { .. }))
+            .or_else(|| sessions.last())
+            .map(|session| (session.key.clone(), session.name.clone()))
+    });
+    let latest_session = latest_session();
     let selected = app.quick_play();
     let source = app.preferences.read().library_source.clone();
     let versions = source
@@ -459,60 +478,97 @@ fn Home(app: App) -> Element {
         .filter(|(key, _)| source.as_ref() == Some(&key.source))
         .filter(|(key, _)| versions.iter().any(|instance| instance.id == key.id))
         .map(|(key, _)| key.id.as_str());
-    let play = (app.play)();
-    let downloading = (app.game_download_active)();
-    let edition = selected
+    let display_key = latest_session
         .as_ref()
-        .map(|(_, instance)| format!("Java Edition · {}", instance_title(instance)))
-        .unwrap_or_else(|| "Java Edition".into());
+        .map(|(key, _)| key)
+        .or_else(|| selected.as_ref().map(|(key, _)| key));
+    let display_loader = display_key.and_then(|key| match &selected {
+        Some((selected_key, instance)) if key == selected_key => Some(instance.loader),
+        _ => app.describe(key).map(|instance| instance.loader),
+    });
+    let edition = if let Some((_, name)) = &latest_session {
+        format!("Java Edition · {name}")
+    } else if let Some((_, instance)) = &selected {
+        format!("Java Edition · {}", instance_title(instance))
+    } else {
+        "Java Edition".into()
+    };
     rsx! {
-        section { class: "launch-dock", "aria-label": "快速启动",
-            div { class: "launch-info",
-                InstanceIcon { app, class: "launch-icon", instance_key: selected.as_ref().map(|(key, _)| key.clone()),
-                    loader: selected.as_ref().map(|(_, instance)| instance.loader) }
-                div { class: "launch-copy",
-                    h1 { "Minecraft" }
-                    p { "data-tooltip": "{edition}", "{edition}" }
+        div { class: "home-launch-area",
+            RunningInstances { app }
+            section { class: "launch-dock", aria_label: "快速启动",
+                div { class: "launch-info",
+                    InstanceIcon { app, class: "launch-icon", instance_key: display_key.cloned(), loader: display_loader }
+                    div { class: "launch-copy",
+                        h1 { "Minecraft" }
+                        p { "data-tooltip": "{edition}", "{edition}" }
+                    }
+                }
+                div { class: "launch-actions",
+                    Select { class: "home-version-picker", "aria-label": "选择快速启动版本",
+                        disabled: versions.is_empty(),
+                        onchange: move |event: FormEvent| {
+                            let Some(source) = source.clone() else { return; };
+                            let id = event.value();
+                            if !id.is_empty() && app.preferences.peek().library_source.as_ref() == Some(&source) {
+                                app.select(InstanceKey { source, id });
+                            }
+                        },
+                        if current_version.is_none() {
+                            SelectOption { value: "", selected: true, disabled: true, hidden: !versions.is_empty(),
+                                if versions.is_empty() { "当前目录无可用实例" } else { "选择游戏版本" }
+                            }
+                        }
+                        for instance in &versions {
+                            SelectOption { key: "{instance.id}", value: instance.id.clone(), selected: current_version == Some(instance.id.as_str()),
+                                "{instance_title(instance)}"
+                            }
+                        }
+                    }
+                    QuickLaunchAction { app, selected: selected.as_ref().map(|(key, _)| key.clone()) }
                 }
             }
-            div { class: "launch-actions",
-                Select { class: "home-version-picker", "aria-label": "选择快速启动版本",
-                    disabled: versions.is_empty(),
-                    onchange: move |event: FormEvent| {
-                        let Some(source) = source.clone() else { return; };
-                        let id = event.value();
-                        if !id.is_empty() && app.preferences.peek().library_source.as_ref() == Some(&source) {
-                            app.select(InstanceKey { source, id });
-                        }
-                    },
-                    if current_version.is_none() {
-                        SelectOption { value: "", selected: true, disabled: true, hidden: !versions.is_empty(),
-                            if versions.is_empty() { "当前目录无可用实例" } else { "选择游戏版本" }
-                        }
-                    }
-                    for instance in &versions {
-                        SelectOption { key: "{instance.id}", value: instance.id.clone(), selected: current_version == Some(instance.id.as_str()),
-                            "{instance_title(instance)}"
-                        }
-                    }
-                }
-                if let Some((version, _)) = selected.clone() {
-                    Button { variant: ButtonVariant::Primary,
-                        disabled: play != PlayState::Idle || downloading || (app.resource_install_active)(),
-                        onclick: move |_| app.launch(version.clone()),
-                        Icon { name: "play" }
-                        "{play.button()}"
-                    }
-                } else {
-                    Button { variant: ButtonVariant::Primary, onclick: move |_| {
-                        if app.download.peek().is_some() { app.show_active_download(); }
-                        else { app.navigate(Page::Download); }
-                    },
-                        Icon { name: "download" }
-                        if downloading { "查看下载" } else { "安装游戏" }
-                    }
-                }
-            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LibraryGroup {
+    All,
+    Vanilla,
+    Modded,
+    Modpacks,
+    Favorites,
+}
+
+impl LibraryGroup {
+    const ALL: [Self; 5] = [
+        Self::All,
+        Self::Vanilla,
+        Self::Modded,
+        Self::Modpacks,
+        Self::Favorites,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Vanilla => "原版",
+            Self::Modded => "模组",
+            Self::Modpacks => "整合包",
+            Self::Favorites => "收藏",
+        }
+    }
+
+    fn includes(self, instance: &game::Instance, favorite: bool) -> bool {
+        let modpack = instance.modpack_id.is_some();
+        let modded = instance.loader != LoaderKind::Vanilla || instance.uses_optifine;
+        match self {
+            Self::All => true,
+            Self::Vanilla => !modpack && !modded,
+            Self::Modded => !modpack && modded,
+            Self::Modpacks => modpack,
+            Self::Favorites => favorite,
         }
     }
 }
@@ -520,39 +576,61 @@ fn Home(app: App) -> Element {
 #[component]
 fn Library(app: App) -> Element {
     let mut removal = use_signal(|| None::<(InstanceKey, String)>);
-    let source = app.preferences.read().library_source.clone();
+    let mut group = use_signal(|| LibraryGroup::All);
+    let active_group = group();
+    let preferences = app.preferences.read();
+    let source = preferences.library_source.clone();
     let directory_key = match &source {
         Some(LibrarySource::Portable) => "portable".to_owned(),
         Some(LibrarySource::Official) => "official".to_owned(),
         Some(LibrarySource::Folder(path)) => format!("folder:{path:?}"),
         None => "none".to_owned(),
     };
-    let installed = source
-        .as_ref()
-        .map(|source| app.library_instances(source))
-        .unwrap_or_default();
+    let content_key = format!("{directory_key}:{}", active_group.label());
+    let mut visible = Vec::new();
+    if let Some(source) = &source {
+        for instance in app.library_instances(source) {
+            let key = InstanceKey {
+                id: instance.id.clone(),
+                source: source.clone(),
+            };
+            let favorite = preferences.is_favorite(&key);
+            if active_group.includes(&instance, favorite) {
+                visible.push((key, instance, favorite));
+            }
+        }
+    }
     let selected = app.selected_instance();
     let quick_play = app.quick_play().map(|(key, _)| key);
-    let play = (app.play)();
-    let locked = play != PlayState::Idle
-        || (app.game_download_active)()
-        || (app.resource_install_active)()
-        || (app.local_resource_write)();
     rsx! {
-        div { class: "library-heading",
-            PageHeading { title: "游戏实例", subtitle: "管理已安装的 Minecraft Java Edition 版本。" }
-            LibraryDirectoryPicker { app }
+        PageHeading { title: "游戏实例", subtitle: "管理已安装的 Minecraft Java Edition 版本。", class: "library-heading",
+            div { class: "library-heading-actions",
+                PageTabs { label: "游戏实例分组",
+                    for tab in LibraryGroup::ALL {
+                        PageTab { key: "{tab.label()}", label: tab.label(), selected: active_group == tab,
+                            onclick: move |_| group.set(tab),
+                        }
+                    }
+                }
+                LibraryDirectoryPicker { app }
+            }
         }
-        for content_key in std::iter::once(&directory_key) {
+        for content_key in std::iter::once(&content_key) {
           div { key: "{content_key}", class: "library-content",
-            if let Some(source) = source.as_ref().filter(|_| !installed.is_empty()) {
+            if !visible.is_empty() {
                 section { class: "panel rows", "aria-label": "已安装版本",
-                    for instance in installed.iter().cloned() {
-                        { let instance_key = InstanceKey { id: instance.id.clone(), source: source.clone() }; rsx! {
-                            Instance { key: "{instance.id}", saved: selected.as_ref() == Some(&instance_key),
-                                active: quick_play.as_ref() == Some(&instance_key), app, instance_key, instance, locked,
-                                on_remove: move |request| removal.set(Some(request)) }
-                        } }
+                    for (instance_key, instance, favorite) in visible.iter().cloned() {
+                        Instance { key: "{instance.id}", saved: selected.as_ref() == Some(&instance_key),
+                            active: quick_play.as_ref() == Some(&instance_key), app, instance_key, instance, favorite,
+                            on_remove: move |request| removal.set(Some(request)) }
+                    }
+                }
+            } else if active_group != LibraryGroup::All {
+                section { class: "panel empty",
+                    div { class: "empty-icon", Icon { name: "layers" } }
+                    h2 {
+                        if active_group == LibraryGroup::Favorites { "当前目录没有收藏的实例" }
+                        else { "当前目录没有{active_group.label()}实例" }
                     }
                 }
             } else {
@@ -571,7 +649,7 @@ fn Library(app: App) -> Element {
                 id: "instance-remove-dialog", title_id: "instance-remove-title",
                 description_id: "instance-remove-warning", title: "移除实例",
                 description: "是否确认移除《{name}》实例，此操作将会把此实例目录放入系统回收站里",
-                confirm_label: "移除", disabled: locked,
+                confirm_label: "移除", disabled: app.instance_mutation_busy(&key),
                 on_cancel: move |_| removal.set(None),
                 on_confirm: move |_| {
                     if app.remove_instance(key.clone()) {
@@ -741,7 +819,7 @@ fn Instance(
     instance: game::Instance,
     saved: bool,
     active: bool,
-    locked: bool,
+    favorite: bool,
     on_remove: EventHandler<(InstanceKey, String)>,
 ) -> Element {
     let folder = app.instance_game_dir(&instance_key);
@@ -754,6 +832,13 @@ fn Instance(
         .unwrap_or_else(|| format!("Minecraft {version}"));
     let removal_key = instance_key.clone();
     let removal_name = title.clone();
+    let favorite_key = instance_key.clone();
+    let favorite_tooltip = if favorite { "取消收藏" } else { "收藏实例" };
+    let removal_blocked = cfg!(windows) && app.instance_mutation_busy(&instance_key);
+    let launch_blocked = app.launch_blocked(&instance_key);
+    let launch_label = app
+        .instance_session_state(&instance_key)
+        .map_or("启动", |state| state.button());
     rsx! {
         article { class: "row instance-row",
             InstanceIcon { app, instance_key: instance_key.clone(), loader: instance.loader }
@@ -765,6 +850,11 @@ fn Instance(
                     if saved && !active { " · 实例库已选" }
                 }
             }
+            Button { variant: ButtonVariant::Icon, r#type: "button", class: "action-icon instance-favorite",
+                aria_label: "收藏实例", aria_pressed: favorite, "data-tooltip": favorite_tooltip,
+                onclick: move |_| app.toggle_instance_favorite(favorite_key.clone()),
+                Icon { name: "heart" }
+            }
             if let Some(folder) = folder {
                 IconButton { icon: "folder", class: "action-icon", label: "打开游戏目录",
                     onclick: move |_| app.open_path(folder.clone(), false) }
@@ -773,13 +863,13 @@ fn Instance(
                 "实例设置"
             }
             if cfg!(windows) {
-                Button { disabled: locked,
+                Button { disabled: removal_blocked,
                     onclick: move |_| on_remove.call((removal_key.clone(), removal_name.clone())),
                     Icon { name: "trash" } "移除"
                 }
             }
-            Button { variant: ButtonVariant::Primary, disabled: locked, onclick: move |_| app.launch(instance_key.clone()),
-                Icon { name: "play" } "启动"
+            Button { variant: ButtonVariant::Primary, disabled: launch_blocked, onclick: move |_| app.launch(instance_key.clone()),
+                Icon { name: "play" } "{launch_label}"
             }
         }
     }
@@ -994,13 +1084,16 @@ fn GameDownloadProgress(progress: Signal<game::Progress>) -> Element {
 }
 
 #[component]
-fn ResourceDownloadProgress(progress: Signal<TransferProgress>) -> Element {
+fn ResourceDownloadProgress(
+    progress: Signal<TransferProgress>,
+    #[props(default)] install_label: Option<&'static str>,
+) -> Element {
     let Ok(progress) = progress.try_read_unchecked() else {
         return rsx! {};
     };
     let TransferProgress { stage, done, total } = *progress;
     let label = if stage.is_some() {
-        "整合包安装进度"
+        install_label.unwrap_or("整合包安装进度")
     } else {
         "下载进度"
     };
@@ -1059,13 +1152,18 @@ fn DownloadFloat(app: App) -> Element {
                     for task in files.iter() {
                         div { key: "file-{task.id}", class: "download-float-job",
                             div { class: "download-float-heading",
-                                div { class: "tile-icon", Icon { name: "file" } }
+                                div { class: "tile-icon",
+                                    if task.java_major.is_some() { Icon { name: "download" } }
+                                    else { Icon { name: "file" } }
+                                }
                                 div { class: "download-float-title",
                                     strong { "data-tooltip": "{task.filename}", "{task.filename}" }
-                                    span { "文件下载" }
+                                    span { if task.java_major.is_some() { "MCJRE" } else { "文件下载" } }
                                 }
                             }
-                            ResourceDownloadProgress { progress: task.progress }
+                            ResourceDownloadProgress { progress: task.progress,
+                                install_label: task.java_major.map(|_| "Java 安装进度"),
+                            }
                         }
                     }
                 }
@@ -1286,8 +1384,12 @@ fn DownloadDetail(app: App, version: game::Version) -> Element {
         .is_some_and(|(source, description)| {
             app.has_matching_managed_install(source, &instance_id, description)
         });
+    let target_in_use = can_install
+        && source
+            .as_ref()
+            .is_some_and(|source| app.game_install_session_active(source, &instance_id));
     let lock_loader = task.is_some();
-    let busy = active.is_some() || (app.play)() != PlayState::Idle;
+    let busy = active.is_some();
     let result = last_result.filter(|task| {
         task.loader == loader
             && task.loader_version == selected_version
@@ -1300,6 +1402,8 @@ fn DownloadDetail(app: App, version: game::Version) -> Element {
     let title = format!("Minecraft {game_id}");
     let action = if working_here {
         "正在安装"
+    } else if target_in_use {
+        "实例使用中"
     } else if exists {
         "修复实例"
     } else {
@@ -1425,7 +1529,7 @@ fn DownloadDetail(app: App, version: game::Version) -> Element {
                 } else {
                     p { class: "install-destination", "请先在游戏实例中选择一个游戏目录。" }
                 }
-                Button { variant: ButtonVariant::Primary, disabled: busy || !can_install,
+                Button { variant: ButtonVariant::Primary, disabled: busy || target_in_use || !can_install,
                     onclick: move |_| app.install(version.clone(), loader, selected_version.clone(), api_choice.clone(), instance_id.clone()),
                     Icon { name: "download" } "{action}"
                 }
@@ -1786,35 +1890,6 @@ fn ResourceByline(author: Option<String>) -> Element {
 fn Settings(app: App) -> Element {
     let mut personalization = use_signal(|| false);
     let showing_personalization = personalization();
-    let preferences = (app.preferences)();
-    let mut java = use_signal(|| preferences.java_path.clone());
-    let java_scan = app.java_scan.read();
-    let java_path = java();
-    let java_description = if java_scan.pending {
-        "正在查找本机 Java…".to_owned()
-    } else {
-        match java_scan.installations.as_ref() {
-            Some(installations) if installations.is_empty() => {
-                "未找到本机 Java。启动时可自动下载匹配版本。".to_owned()
-            }
-            Some(installations) => format!("找到 {} 个 Java。", installations.len()),
-            None => "自动选择时，启动器会查找或下载匹配的 Java。".to_owned(),
-        }
-    };
-    let mut memory = use_signal(|| preferences.memory_mb.to_string());
-    let mut automatic_memory = use_signal(|| preferences.automatic_memory);
-    let mut download_source = use_signal(|| preferences.download_source);
-    let parsed_memory = memory()
-        .parse::<u32>()
-        .ok()
-        .filter(|v| (1024..=32768).contains(v));
-    let automatic = automatic_memory();
-    let dirty = java_path != preferences.java_path
-        || automatic != preferences.automatic_memory
-        || (!automatic && parsed_memory != Some(preferences.memory_mb))
-        || download_source() != preferences.download_source;
-    let data = app.paths.read().data.clone();
-    let location = data.display().to_string();
     rsx! {
         PageHeading { title: "设置", class: "page-heading-with-tabs",
             PageTabs { label: "设置分页",
@@ -1827,27 +1902,68 @@ fn Settings(app: App) -> Element {
         if showing_personalization {
             PersonalizationSettings { app }
         } else {
-        Form { class: "panel settings", aria_label: "首选项",
-            onsubmit: move |e: FormEvent| {
-                e.prevent_default();
-                if !automatic && parsed_memory.is_none() { return; }
-                let mut settings = app.preferences.peek().clone();
-                settings.java_path = java().trim().to_owned();
-                settings.automatic_memory = automatic;
-                if let Some(memory_mb) = parsed_memory {
-                    settings.memory_mb = memory_mb;
-                }
-                settings.download_source = download_source();
-                app.save(settings, true);
-            },
+            PreferenceSettings { app }
+        }
+    }
+}
+
+#[component]
+fn PreferenceSettings(app: App) -> Element {
+    let preferences = (app.preferences)();
+    let java_scan = app.java_scan.read();
+    let java_description = if java_scan.pending {
+        "正在查找本机 Java…".to_owned()
+    } else {
+        match java_scan.installations.as_ref() {
+            Some(installations) if installations.is_empty() => {
+                "未找到本机 Java。启动时可自动下载匹配版本。".to_owned()
+            }
+            Some(installations) => format!("找到 {} 个 Java。", installations.len()),
+            None => "自动选择时，启动器会查找或下载匹配的 Java。".to_owned(),
+        }
+    };
+    let mut memory_draft = use_signal(|| None::<String>);
+    let memory = memory_draft().unwrap_or_else(|| preferences.memory_mb.to_string());
+    let memory_invalid = parse_memory_limit(&memory).is_none();
+    let automatic = preferences.automatic_memory;
+    let download_source = preferences.download_source;
+    let data = app.paths.read().data.clone();
+    let location = data.display().to_string();
+    rsx! {
+        section { class: "panel settings", aria_label: "首选项",
             div { class: "settings-row",
                 div { class: "setting-copy",
                     Label { r#for: "java-path", "Java 选择" }
                     p { id: "java-discovery-status", role: "status", "{java_description}" }
                 }
                 JavaPicker { app, input_id: "java-path", description_id: "java-discovery-status",
-                    selected: Some(java_path), saved_paths: vec![preferences.java_path.clone()],
-                    on_select: move |path: Option<String>| java.set(path.unwrap_or_default())
+                    selected: Some(preferences.java_path.clone()), saved_paths: vec![preferences.java_path.clone()],
+                    on_select: move |path: Option<String>| {
+                        let mut settings = app.preferences.peek().clone();
+                        let path = path.unwrap_or_default().trim().to_owned();
+                        if settings.java_path != path {
+                            settings.java_path = path;
+                            app.save(settings, false);
+                        }
+                    },
+                }
+            }
+            JavaDownloadSetting { app }
+            McjreUpdateSetting { app }
+            div { class: "settings-row",
+                div { class: "setting-copy",
+                    Label { r#for: "vanilla-optimized-launch", "原版优化启动" }
+                    p { id: "vanilla-optimized-launch-support", "Minecraft 26.3 原版" }
+                }
+                Switch { id: "vanilla-optimized-launch", aria_describedby: "vanilla-optimized-launch-support",
+                    checked: preferences.vanilla_optimized_launch,
+                    on_change: move |enabled| {
+                        let mut settings = app.preferences.peek().clone();
+                        if settings.vanilla_optimized_launch != enabled {
+                            settings.vanilla_optimized_launch = enabled;
+                            app.save(settings, false);
+                        }
+                    },
                 }
             }
             div { class: "settings-row",
@@ -1863,13 +1979,33 @@ fn Settings(app: App) -> Element {
                         aria_labelledby: "memory-mode-title", aria_describedby: "memory-mode-description",
                         for (is_auto, label) in [(true, "自动"), (false, "手动")] {
                             SegmentOption { label, name: "memory-mode", checked: automatic == is_auto,
-                                    onchange: move |_| automatic_memory.set(is_auto),
+                                onchange: move |_| {
+                                    let mut settings = app.preferences.peek().clone();
+                                    if settings.automatic_memory != is_auto {
+                                        settings.automatic_memory = is_auto;
+                                        memory_draft.set(None);
+                                        app.save(settings, false);
+                                    }
+                                },
                             }
                         }
                     }
                     if !automatic {
                         NumberField { unit: "MB", aria_label: "最大游戏内存（MB）",
-                            min: "1024", max: "32768", value: memory(), oninput: move |e: FormEvent| memory.set(e.value()) }
+                            min: "1024", max: "32768", value: memory, invalid: memory_invalid,
+                            oninput: move |event: FormEvent| {
+                                let value = event.value();
+                                if let Some(limit) = parse_memory_limit(&value) {
+                                    let mut settings = app.preferences.peek().clone();
+                                    if settings.memory_mb != limit {
+                                        settings.memory_mb = limit;
+                                        app.save(settings, false);
+                                    }
+                                }
+                                memory_draft.set(Some(value));
+                            },
+                            onblur: move |_| memory_draft.set(None),
+                        }
                     }
                 }
             }
@@ -1886,9 +2022,15 @@ fn Settings(app: App) -> Element {
                         (DownloadSource::Official, "官方源"),
                         (DownloadSource::Bmcl, "BMCL 源"),
                     ] {
-                        SegmentOption { label, name: "download-source", checked: download_source() == source,
-                                onchange: move |_| download_source.set(source),
-                            }
+                        SegmentOption { label, name: "download-source", checked: download_source == source,
+                            onchange: move |_| {
+                                let mut settings = app.preferences.peek().clone();
+                                if settings.download_source != source {
+                                    settings.download_source = source;
+                                    app.save(settings, false);
+                                }
+                            },
+                        }
                     }
                 }
             }
@@ -1902,13 +2044,12 @@ fn Settings(app: App) -> Element {
                     Icon { name: "folder" } "打开目录"
                 }
             }
-            div { class: "settings-footer",
-                Button { r#type: "submit", variant: ButtonVariant::Primary,
-                    disabled: !dirty || (!automatic && parsed_memory.is_none()), "保存设置" }
-            }
-        }
         }
     }
+}
+
+fn parse_memory_limit(value: &str) -> Option<u32> {
+    value.parse().ok().filter(|mb| (1024..=32768).contains(mb))
 }
 
 #[component]
@@ -2051,7 +2192,6 @@ fn AccountCenter(app: App) -> Element {
     let has_microsoft = (app.microsoft_account)().is_some();
     let signing_in = (app.signing_in)();
     let device = (app.device)();
-    let starting = matches!((app.play)(), PlayState::Starting(_));
     let mut nickname = use_signal(String::new);
     let mut feedback = use_signal(|| None::<&'static str>);
     rsx! {
@@ -2086,8 +2226,7 @@ fn AccountCenter(app: App) -> Element {
                     div { class: "tile-icon", Icon { name: "microsoft" } }
                     div { class: "row-text", h2 { "Microsoft 账号" } p { "使用 Minecraft Java Edition 正版账号" } }
                     if !signing_in {
-                        Button { disabled: starting,
-                            onclick: move |_| app.sign_in(), "使用 Microsoft 登录" }
+                        Button { onclick: move |_| app.sign_in(), "使用 Microsoft 登录" }
                     }
                 }
             }
@@ -2120,7 +2259,7 @@ fn AccountCenter(app: App) -> Element {
                         } else {
                             Button { onclick: move |_| app.select_account(id.clone()), "设为当前" }
                         }
-                        Button { class: "account-remove", disabled: microsoft && starting,
+                        Button { class: "account-remove",
                             onclick: move |_| {
                                 if microsoft { app.sign_out(); } else { app.remove_offline(&name); }
                             },
@@ -2178,6 +2317,8 @@ fn Icon(name: &'static str) -> Element {
         "close" => "m6 6 12 12 M18 6 6 18",
         "cube" => "m12 2.5 9 5v9l-9 5-9-5v-9z M3 7.5l9 5 9-5m-9 5v9 M7.5 5l9 5",
         "play" => "M8 4.5v15l12-7.5z",
+        "pause" => "M7 5v14M17 5v14",
+        "stop" => "M5 5h14v14H5z",
         "search" => "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M15 15l5 5",
         "refresh" => "M20 10a8 8 0 1 0-1.6 7.5 M20 4v6h-6",
         "folder" => "M3 6h6l2 2h9a1 1 0 0 1 1 1v10H3z",

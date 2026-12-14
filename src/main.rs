@@ -5,6 +5,7 @@ mod auth;
 mod datapacks;
 mod forge_loaders;
 mod game;
+mod game_session;
 mod instance_files;
 mod instance_mod;
 mod instance_pack;
