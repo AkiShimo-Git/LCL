@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -347,9 +347,7 @@ fn http_client() -> Result<Client> {
         .redirect(Policy::none());
     #[cfg(target_os = "android")]
     let builder = builder.use_preconfigured_tls(crate::android_tls()?);
-    builder
-        .build()
-        .context("无法初始化登录网络连接")
+    builder.build().context("无法初始化登录网络连接")
 }
 
 async fn poll_microsoft(
@@ -534,20 +532,89 @@ fn account_file(root: &Path) -> PathBuf {
     root.join("microsoft-session.dat")
 }
 
-fn read_saved(root: &Path) -> Result<Option<SavedAccount>> {
-    match fs::read(account_file(root)) {
-        Ok(encrypted) => Ok(Some(
-            serde_json::from_slice(&dpapi(&encrypted, false)?)
-                .context("已保存的微软会话格式有误")?,
-        )),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).context("无法读取本地登录会话"),
+fn session_path_redirected(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
     }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn check_session_directory(root: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(root).context("无法检查本地登录会话目录")?;
+    ensure!(
+        metadata.is_dir() && !session_path_redirected(&metadata),
+        "登录会话目录必须是普通目录，请移除链接后重试"
+    );
+    Ok(())
+}
+
+fn check_session_file(metadata: &fs::Metadata) -> Result<()> {
+    ensure!(
+        metadata.is_file() && !session_path_redirected(metadata),
+        "登录会话必须是普通文件，请移除链接后重试"
+    );
+    Ok(())
+}
+
+fn existing_session_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            check_session_file(&metadata)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).context("无法检查本地登录会话"),
+    }
+}
+
+fn read_saved(root: &Path) -> Result<Option<SavedAccount>> {
+    match fs::symlink_metadata(root) {
+        Ok(_) => check_session_directory(root)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("无法检查本地登录会话目录"),
+    }
+    let path = account_file(root);
+    if !existing_session_file(&path)? {
+        return Ok(None);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let mut file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("无法读取本地登录会话"),
+    };
+    check_session_file(&file.metadata().context("无法检查本地登录会话")?)?;
+    let mut encrypted = Vec::new();
+    file.read_to_end(&mut encrypted)
+        .context("无法读取本地登录会话")?;
+    Ok(Some(
+        serde_json::from_slice(&dpapi(&encrypted, false)?).context("已保存的微软会话格式有误")?,
+    ))
 }
 
 fn write_saved(root: &Path, saved: &SavedAccount) -> Result<()> {
     let encrypted = dpapi(&serde_json::to_vec(saved)?, true)?;
-    fs::create_dir_all(root).context("无法创建本地登录会话目录")?;
+    match fs::symlink_metadata(root) {
+        Ok(_) => (),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            fs::create_dir_all(root).context("无法创建本地登录会话目录")?;
+        }
+        Err(error) => return Err(error).context("无法检查本地登录会话目录"),
+    }
+    check_session_directory(root)?;
+    let destination = account_file(root);
+    existing_session_file(&destination)?;
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let pending = root.join(format!(
         ".microsoft-session-{}-{timestamp}.tmp",
@@ -558,9 +625,17 @@ fn write_saved(root: &Path, saved: &SavedAccount) -> Result<()> {
         .write(true)
         .open(&pending)
         .context("无法创建本地登录会话文件")?;
-    let written = file.write_all(&encrypted).and_then(|()| file.sync_all());
-    drop(file);
-    let result = written.and_then(|()| fs::rename(&pending, account_file(root)));
+    let result = (|| -> Result<()> {
+        check_session_directory(root)?;
+        existing_session_file(&destination)?;
+        file.write_all(&encrypted)?;
+        file.sync_all()?;
+        drop(file);
+        check_session_directory(root)?;
+        existing_session_file(&destination)?;
+        fs::rename(&pending, &destination)?;
+        Ok(())
+    })();
     if result.is_err() {
         let _ = fs::remove_file(&pending);
     }
@@ -568,6 +643,7 @@ fn write_saved(root: &Path, saved: &SavedAccount) -> Result<()> {
 }
 
 #[cfg(windows)]
+// 默认用户作用域保持旧会话兼容，同一 Windows 用户的进程仍能调用 DPAPI 解密。
 fn dpapi(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::LocalFree;
@@ -627,4 +703,137 @@ fn dpapi(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
 #[cfg(not(any(windows, target_os = "android")))]
 fn dpapi(_bytes: &[u8], _encrypt: bool) -> Result<Vec<u8>> {
     bail!("此版本的登录会话存储需要 Windows")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_directory() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "lcl-auth-test-{}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&directory).unwrap();
+        directory
+    }
+
+    #[cfg(windows)]
+    fn saved_account() -> SavedAccount {
+        SavedAccount {
+            account: Account {
+                name: "Fixture".to_owned(),
+                uuid: "0123456789abcdef0123456789abcdef".to_owned(),
+            },
+            credentials: SavedCredentials::Upstream {
+                upstream: json!({"fixture": "offline-test"}),
+            },
+        }
+    }
+
+    #[test]
+    fn missing_saved_session_returns_none() {
+        let directory = temp_directory();
+        assert!(read_saved(&directory).unwrap().is_none());
+        fs::remove_dir(&directory).unwrap();
+        assert!(read_saved(&directory).unwrap().is_none());
+    }
+
+    #[test]
+    fn session_paths_accept_regular_files_and_directories() {
+        let directory = temp_directory();
+        check_session_directory(&directory).unwrap();
+        let path = account_file(&directory);
+        fs::write(&path, b"fixture").unwrap();
+        assert!(existing_session_file(&path).unwrap());
+        assert!(check_session_directory(&path).is_err());
+        assert!(check_session_file(&fs::symlink_metadata(&directory).unwrap()).is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saved_session_round_trips_and_leaves_no_temporary_files() {
+        let directory = temp_directory();
+        let saved = saved_account();
+        write_saved(&directory, &saved).unwrap();
+        let loaded = read_saved(&directory).unwrap().unwrap();
+        assert_eq!(loaded.account, saved.account);
+        assert!(serde_json::to_vec(&loaded).unwrap() == serde_json::to_vec(&saved).unwrap());
+        write_saved(&directory, &saved).unwrap();
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        fs::remove_file(account_file(&directory)).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_session_replacement_cleans_temporary_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let directory = temp_directory();
+        let saved = saved_account();
+        write_saved(&directory, &saved).unwrap();
+        let locked = OpenOptions::new()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ excludes replacement while this handle is held.
+            .open(account_file(&directory))
+            .unwrap();
+        assert!(write_saved(&directory, &saved).is_err());
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        assert_eq!(
+            read_saved(&directory).unwrap().unwrap().account,
+            saved.account
+        );
+        drop(locked);
+        fs::remove_file(account_file(&directory)).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn session_paths_reject_symbolic_links_when_available() {
+        let directory = temp_directory();
+        let target = directory.join("target.dat");
+        fs::write(&target, b"fixture").unwrap();
+        let link = account_file(&directory);
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_file(&target, &link);
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&target, &link);
+        if created.is_ok() {
+            assert!(existing_session_file(&link).is_err());
+            assert!(read_saved(&directory).is_err());
+            #[cfg(windows)]
+            assert!(write_saved(&directory, &saved_account()).is_err());
+            assert_eq!(fs::read(&target).unwrap(), b"fixture");
+            fs::remove_file(&link).unwrap();
+        }
+        let directory_link = directory.join("directory-link");
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_dir(&directory, &directory_link);
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&directory, &directory_link);
+        if created.is_ok() {
+            assert!(check_session_directory(&directory_link).is_err());
+            assert!(read_saved(&directory_link).is_err());
+            #[cfg(windows)]
+            {
+                assert!(write_saved(&directory_link, &saved_account()).is_err());
+                fs::remove_dir(&directory_link).unwrap();
+            }
+            #[cfg(unix)]
+            fs::remove_file(&directory_link).unwrap();
+        }
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
 }
