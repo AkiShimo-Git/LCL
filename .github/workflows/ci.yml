@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --locked --target x86_64-pc-windows-msvc
+      - name: Format
+        continue-on-error: true # 既有格式差异待基线清理后改为阻断。
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        continue-on-error: true # 既有告警待基线清理后改为阻断。
+        run: cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
