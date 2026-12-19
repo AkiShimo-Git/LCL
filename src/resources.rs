@@ -324,7 +324,7 @@ pub(crate) fn client() -> Result<&'static Client> {
                 .timeout(Duration::from_secs(180))
                 .user_agent(concat!(
                     "LightCraftLauncher/",
-                    env!("CARGO_PKG_VERSION"),
+                    env!("LCL_VERSION_ID"),
                     " (Minecraft launcher)"
                 ))
                 .build()
@@ -805,9 +805,16 @@ async fn download_to(
     let (part, output) = open_download_part(directory).await?;
     let outcome = async {
         let mut hash = Sha1::new();
-        let done = write_download(response, output, Some(file.size), progress, |chunk| {
-            hash.update(chunk);
-        })
+        let done = write_download(
+            response,
+            output,
+            Some(file.size),
+            Some(file.size),
+            progress,
+            |chunk| {
+                hash.update(chunk);
+            },
+        )
         .await?;
         ensure!(
             done == file.size
@@ -863,6 +870,7 @@ async fn write_download(
     mut response: reqwest::Response,
     output: fs::File,
     expected: Option<u64>,
+    max_bytes: Option<u64>,
     mut progress: impl FnMut(u64, u64),
     mut on_chunk: impl FnMut(&[u8]),
 ) -> Result<u64> {
@@ -875,6 +883,10 @@ async fn write_download(
         done = done
             .checked_add(chunk.len() as u64)
             .context("下载文件过大")?;
+        ensure!(
+            max_bytes.is_none_or(|limit| done <= limit),
+            "下载文件超过大小限制"
+        );
         ensure!(
             expected.is_none_or(|length| done <= length),
             "下载文件大小与预期不符"

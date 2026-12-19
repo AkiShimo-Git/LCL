@@ -16,6 +16,8 @@ use tokio::{fs as async_fs, io::AsyncWriteExt};
 use zip::ZipArchive;
 
 const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
+const OVERRIDE_COUNT_LIMIT: usize = 20_000;
+const OVERRIDE_TOTAL_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
 pub(super) struct Pack {
     pub(super) name: String,
@@ -123,6 +125,7 @@ fn read_pack(mut archive: ZipArchive<impl Read + Seek>) -> Result<Pack> {
     super::Instance::new(&game_version, loader, loader_version.as_deref())?;
 
     let overrides = collect_overrides(&mut archive)?;
+    validate_override_budget(overrides.values())?;
     let mut seen = HashSet::new();
     let mut files = Vec::new();
     for file in manifest.files {
@@ -185,6 +188,7 @@ impl Pack {
         staging: &Path,
         report: &mut impl FnMut(Progress),
     ) -> Result<()> {
+        validate_override_budget(&self.overrides)?;
         if !self.files.is_empty() {
             let client = download_client()?;
             let total = self.files.len();
@@ -278,6 +282,7 @@ fn collect_overrides(
 }
 
 fn extract_overrides(archive: &Path, staging: &Path, overrides: &[Override]) -> Result<()> {
+    validate_override_budget(overrides)?;
     let mut archive = open(archive)?;
     for config in overrides {
         let path = staging.join(&config.path);
@@ -295,6 +300,20 @@ fn extract_overrides(archive: &Path, staging: &Path, overrides: &[Override]) -> 
             "整合包配置长度无效：{}",
             config.path.display()
         );
+    }
+    Ok(())
+}
+
+fn validate_override_budget<'a>(overrides: impl IntoIterator<Item = &'a Override>) -> Result<()> {
+    let mut count = 0usize;
+    let mut total = 0u64;
+    for config in overrides {
+        count += 1;
+        ensure!(count <= OVERRIDE_COUNT_LIMIT, "整合包覆盖文件过多");
+        total = total
+            .checked_add(config.size)
+            .context("整合包覆盖文件总大小过大")?;
+        ensure!(total <= OVERRIDE_TOTAL_LIMIT, "整合包覆盖文件总大小过大");
     }
     Ok(())
 }
@@ -376,7 +395,7 @@ fn allowed_url(url: &Url) -> bool {
 fn download_client() -> Result<Client> {
     Client::builder()
         .https_only(true)
-        .user_agent(concat!("LightCraftLauncher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::LAUNCHER_USER_AGENT)
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(150))
         .redirect(redirect::Policy::custom(|attempt| {
@@ -448,6 +467,52 @@ mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::{ZipWriter, write::SimpleFileOptions};
+
+    fn config(size: u64) -> Override {
+        Override {
+            entry: "overrides/config/settings.txt".to_owned(),
+            path: PathBuf::from("config/settings.txt"),
+            size,
+        }
+    }
+
+    #[test]
+    fn override_budget_accepts_normal_and_exact_limits() {
+        assert!(validate_override_budget(&[]).is_ok());
+        assert!(validate_override_budget(&[config(4), config(8)]).is_ok());
+        assert!(validate_override_budget(&[config(OVERRIDE_TOTAL_LIMIT)]).is_ok());
+        let empty = config(0);
+        assert!(
+            validate_override_budget(std::iter::repeat_n(&empty, OVERRIDE_COUNT_LIMIT)).is_ok()
+        );
+    }
+
+    #[test]
+    fn override_budget_rejects_excessive_count_and_total() {
+        let empty = config(0);
+        let count = validate_override_budget(std::iter::repeat_n(&empty, OVERRIDE_COUNT_LIMIT + 1))
+            .unwrap_err();
+        assert_eq!(count.to_string(), "整合包覆盖文件过多");
+        for configs in [
+            vec![config(OVERRIDE_TOTAL_LIMIT + 1)],
+            vec![config(OVERRIDE_TOTAL_LIMIT), config(1)],
+            vec![config(u64::MAX)],
+        ] {
+            let size = validate_override_budget(&configs).unwrap_err();
+            assert_eq!(size.to_string(), "整合包覆盖文件总大小过大");
+        }
+    }
+
+    #[test]
+    fn extraction_checks_override_budget_before_opening_archive() {
+        let error = extract_overrides(
+            Path::new("missing-modpack.mrpack"),
+            Path::new("missing-staging"),
+            &[config(OVERRIDE_TOTAL_LIMIT + 1)],
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "整合包覆盖文件总大小过大");
+    }
 
     #[test]
     fn installs_optional_client_files_and_prefers_client_overrides() {

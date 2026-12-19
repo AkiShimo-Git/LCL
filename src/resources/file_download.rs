@@ -6,19 +6,33 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use reqwest::{Client, Response, StatusCode, Url, header::CONTENT_DISPOSITION};
+use reqwest::{Client, Response, StatusCode, Url, header::CONTENT_DISPOSITION, redirect::Policy};
 use tokio::fs;
 
 use super::{open_download_part, write_download};
 
+// 用户自定义下载的保护上限为 4 GiB。
+const MAX_FILE_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+fn allowed_download_url(url: &Url) -> bool {
+    let loopback = url.host_str().is_some_and(|host| {
+        matches!(host, "localhost" | "127.0.0.1")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::Ipv6Addr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (url.scheme() == "https" || (url.scheme() == "http" && loopback))
+}
+
 pub(crate) fn file_download_url(input: &str) -> Result<Url> {
-    let mut url = Url::parse(input.trim()).context("请输入有效的 HTTP 或 HTTPS 下载链接")?;
+    let mut url = Url::parse(input.trim()).context("请输入有效的 HTTPS 下载链接")?;
     ensure!(
-        matches!(url.scheme(), "http" | "https")
-            && url.has_host()
-            && url.username().is_empty()
-            && url.password().is_none(),
-        "请输入有效的 HTTP 或 HTTPS 下载链接"
+        allowed_download_url(&url),
+        "仅支持 HTTPS 下载链接（本地回环地址除外），且链接不能包含用户名或密码"
     );
     url.set_fragment(None);
     Ok(url)
@@ -30,13 +44,40 @@ pub(crate) async fn download_link(
     on_filename: impl FnOnce(String),
     progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf> {
+    download_link_with_limit(
+        url,
+        directory,
+        MAX_FILE_DOWNLOAD_BYTES,
+        on_filename,
+        progress,
+    )
+    .await
+}
+
+async fn download_link_with_limit(
+    url: Url,
+    directory: &Path,
+    limit: u64,
+    on_filename: impl FnOnce(String),
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf> {
+    let url = file_download_url(url.as_str())?;
     static CLIENT: OnceLock<Result<Client, reqwest::Error>> = OnceLock::new();
     let client = CLIENT
         .get_or_init(|| {
             Client::builder()
                 .connect_timeout(Duration::from_secs(12))
                 .read_timeout(Duration::from_secs(60))
-                .user_agent(concat!("LightCraftLauncher/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::LAUNCHER_USER_AGENT)
+                .redirect(Policy::custom(|attempt| {
+                    if !allowed_download_url(attempt.url()) {
+                        attempt.error("下载重定向地址不受支持")
+                    } else if attempt.previous().len() > 5 {
+                        attempt.error("下载重定向次数过多")
+                    } else {
+                        attempt.follow()
+                    }
+                }))
                 .build()
         })
         .as_ref()
@@ -59,9 +100,14 @@ pub(crate) async fn download_link(
     let filename = response_filename(&response);
     on_filename(filename.clone());
     let total = response.content_length();
+    ensure!(
+        total.is_none_or(|length| length <= limit),
+        "下载文件超过大小限制（最大 {} 字节）",
+        limit
+    );
     let (part, output) = open_download_part(directory).await?;
     let result = async {
-        write_download(response, output, total, progress, |_| {}).await?;
+        write_download(response, output, total, Some(limit), progress, |_| {}).await?;
         let temp = part.clone();
         let directory = directory.to_owned();
         tokio::task::spawn_blocking(move || publish(&temp, &directory, &filename)).await?
@@ -171,6 +217,132 @@ mod tests {
     };
 
     use super::*;
+
+    fn serve_downloads(responses: Vec<String>) -> (Url, thread::JoinHandle<()>) {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = file_download_url(&format!(
+            "http://{}/asset.zip",
+            server.local_addr().unwrap()
+        ))
+        .unwrap();
+        let thread = thread::spawn(move || {
+            for response in responses {
+                let (mut socket, _) = server.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                for line in BufReader::new(&mut socket).lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                socket.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        (url, thread)
+    }
+
+    fn test_directory() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "lcl-download-limits-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn file_download_validates_protocols_and_credentials() {
+        for input in [
+            "https://example.com/file#fragment",
+            "http://127.0.0.1:1234/file",
+            "http://localhost:1234/file",
+            "http://[::1]:1234/file",
+        ] {
+            let url = file_download_url(input).unwrap();
+            assert!(url.fragment().is_none());
+        }
+        for input in [
+            "http://example.com/file",
+            "http://[2001:db8::1]/file",
+            "https://user:password@example.com/file",
+            "https://user@example.com/file",
+            "http://user:password@127.0.0.1/file",
+            "file:///C:/file",
+            "ftp://example.com/file",
+        ] {
+            assert!(file_download_url(input).is_err());
+        }
+    }
+
+    #[test]
+    fn file_download_rejects_unsafe_redirects_and_redirect_loops() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let directory = test_directory();
+        let (url, server) = serve_downloads(vec![
+            "HTTP/1.1 302 Found\r\nLocation: http://example.com/file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+        ]);
+        let error = runtime
+            .block_on(download_link_with_limit(
+                url,
+                &directory,
+                4,
+                |_| {},
+                |_, _| {},
+            ))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("下载重定向地址不受支持"));
+        server.join().unwrap();
+        let (url, server) = serve_downloads(vec![
+            "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(); 6
+        ]);
+        let error = runtime
+            .block_on(download_link_with_limit(
+                url,
+                &directory,
+                4,
+                |_| {},
+                |_, _| {},
+            ))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("下载重定向次数过多"));
+        server.join().unwrap();
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+        std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn file_download_limits_declared_and_streamed_sizes_and_cleans_parts() {
+        let (url, server) = serve_downloads(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 4294967297\r\nConnection: close\r\n\r\n".to_owned(),
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n8\r\n12345678\r\n0\r\n\r\n".to_owned(),
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n12345678".to_owned(),
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata".to_owned(),
+        ]);
+        let directory = test_directory();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for limit in [MAX_FILE_DOWNLOAD_BYTES, 4, 4] {
+                let error =
+                    download_link_with_limit(url.clone(), &directory, limit, |_| {}, |_, _| {})
+                        .await
+                        .unwrap_err();
+                assert!(format!("{error:#}").contains("下载文件超过大小限制"));
+                assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+            }
+            let path = download_link_with_limit(url, &directory, 4, |_| {}, |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(fs::read(&path).await.unwrap(), b"data");
+            assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+            fs::remove_file(path).await.unwrap();
+        });
+        server.join().unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
 
     #[test]
     fn file_download_handles_names_retries_and_partial_responses() {
