@@ -110,6 +110,7 @@ pub struct LaunchOptions {
     pub memory_mb: u32,
     pub download_source: DownloadSource,
     pub vanilla_optimized_launch: bool,
+    pub mcjre_beta: bool,
 }
 
 pub struct Credentials {
@@ -2047,7 +2048,7 @@ fn snapshot_parts(id: &str) -> Option<(&str, u8, u32)> {
 fn http_client() -> Result<Client> {
     Client::builder()
         .https_only(true)
-        .user_agent(concat!("LightCraftLauncher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::LAUNCHER_USER_AGENT)
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(150))
         .build()
@@ -2633,8 +2634,8 @@ fn extract_natives(root: &Path, archives: Vec<(PathBuf, Vec<String>)>) -> Result
 
 pub(crate) use mcjre::McjreRelease;
 
-pub(crate) async fn mcjre_catalog(data: &Path) -> Result<Vec<McjreRelease>> {
-    mcjre::catalog(data, &http_client()?).await
+pub(crate) async fn mcjre_catalog(data: &Path, allow_beta: bool) -> Result<Vec<McjreRelease>> {
+    mcjre::catalog(data, &http_client()?, allow_beta).await
 }
 
 pub(crate) fn refresh_mcjre_installation(data: &Path, release: &mut McjreRelease) {
@@ -2661,13 +2662,20 @@ pub(crate) async fn install_mcjre_agent(data: &Path, version: &str) -> Result<()
 
 pub(crate) async fn download_mcjre(
     data: &Path,
-    major: u32,
-    fingerprint: &str,
+    release: &McjreRelease,
     mut report: impl FnMut(Progress),
 ) -> Result<PathBuf> {
-    mcjre::install(data, &http_client()?, major, Some(fingerprint), &mut report)
-        .await?
-        .with_context(|| format!("MCJRE 没有提供 Windows x64 的 Java {major}"))
+    let major = release.major;
+    mcjre::install(
+        data,
+        &http_client()?,
+        major,
+        release.beta,
+        Some(&release.fingerprint),
+        &mut report,
+    )
+    .await?
+    .with_context(|| format!("MCJRE 没有提供 Windows x64 的 Java {major}"))
 }
 
 async fn ensure_java(
@@ -2695,12 +2703,19 @@ async fn ensure_java(
         return Ok(path);
     }
 
-    let optimized_error =
-        match mcjre::ensure(&options.data_dir, client, required.major_version, report).await {
-            Ok(Some(java)) => return Ok(java),
-            Ok(None) => None,
-            Err(error) => Some(error),
-        };
+    let optimized_error = match mcjre::ensure(
+        &options.data_dir,
+        client,
+        required.major_version,
+        options.mcjre_beta,
+        report,
+    )
+    .await
+    {
+        Ok(Some(java)) => return Ok(java),
+        Ok(None) => None,
+        Err(error) => Some(error),
+    };
     if let Some(external_root) = external_root
         && let Some(java) = external_game::external_java(external_root, required).await?
     {

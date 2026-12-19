@@ -46,7 +46,9 @@ pub(super) fn JavaDownloadSetting(app: App) -> Element {
         div { class: "settings-row",
             div { class: "setting-copy",
                 Label { r#for: "java-download-version", "Java 下载" }
-                p { id: "java-download-source", "MCJRE · Windows x64" }
+                p { id: "java-download-source", "MCJRE · Windows x64"
+                    if selected.is_some_and(|release| release.beta) { " · 测试版" }
+                }
             }
             div { class: "java-controls",
                 Select { class: "java-path", id: "java-download-version", aria_describedby: "java-download-source",

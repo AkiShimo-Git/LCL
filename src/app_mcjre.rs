@@ -57,6 +57,23 @@ impl App {
         self.refresh_mcjre(Some(interactive));
     }
 
+    pub(crate) fn set_mcjre_beta(mut self, enabled: bool) {
+        let state = self.mcjre.peek();
+        if state.checking || state.updating || state.show_prompt {
+            return;
+        }
+        drop(state);
+        let mut settings = self.preferences.peek().clone();
+        if settings.mcjre_beta == enabled {
+            return;
+        }
+        settings.mcjre_beta = enabled;
+        if self.save(settings, false) {
+            self.mcjre.write().releases.clear();
+            self.check_mcjre_updates(true);
+        }
+    }
+
     fn refresh_mcjre(mut self, prompt: Option<bool>) {
         let mut state = self.mcjre.write();
         if state.checking || state.updating || state.show_prompt {
@@ -66,9 +83,10 @@ impl App {
         state.error = None;
         drop(state);
         let data = self.paths.peek().data.clone();
+        let beta = self.preferences.peek().mcjre_beta;
         spawn_forever(async move {
             let (runtimes, agent) =
-                join(game::mcjre_catalog(&data), game::mcjre_agent_update(&data)).await;
+                join(game::mcjre_catalog(&data, beta), game::mcjre_agent_update(&data)).await;
             let mut state = self.mcjre.write();
             let mut errors = Vec::new();
             match runtimes {
@@ -181,7 +199,7 @@ impl App {
                     },
                 );
                 let result =
-                    game::download_mcjre(&data, major, &release.fingerprint, move |status| {
+                    game::download_mcjre(&data, &release, move |status| {
                         let update = TransferProgress {
                             stage: Some(status.stage),
                             done: status.done as u64,

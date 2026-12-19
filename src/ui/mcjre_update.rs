@@ -4,7 +4,7 @@ use crate::app::App;
 
 use super::{
     Icon, ResourceDownloadProgress,
-    controls::{Button, ButtonVariant, Form, Modal, Progress},
+    controls::{Button, ButtonVariant, Form, Label, Modal, Progress, Switch},
 };
 
 #[component]
@@ -44,6 +44,17 @@ pub(super) fn McjreUpdateSetting(app: App) -> Element {
                 if state.checking { span { class: "spinner" } }
                 else { Icon { name: "refresh" } }
                 if pending > 0 { "查看更新" } else { "检查更新" }
+            }
+        }
+        div { class: "settings-row",
+            div { class: "setting-copy",
+                Label { r#for: "mcjre-beta", "接收 MCJRE 测试版更新" }
+                p { id: "mcjre-beta-help", "适用于 Java 下载和更新，关闭后不会降级已安装的版本。" }
+            }
+            Switch { id: "mcjre-beta", aria_describedby: "mcjre-beta-help",
+                checked: app.preferences.read().mcjre_beta,
+                disabled: state.checking || state.updating || state.show_prompt,
+                on_change: move |enabled| app.set_mcjre_beta(enabled),
             }
         }
     }
@@ -103,6 +114,7 @@ fn McjreUpdatePrompt(app: App) -> Element {
                             span {
                                 "{release.version}"
                                 if let Some(revision) = &release.revision { " · {revision}" }
+                                if release.beta { " · 测试版" }
                             }
                         }
                     }
