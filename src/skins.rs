@@ -56,7 +56,7 @@ pub async fn minecraft_avatar(uuid: &str) -> Result<Option<String>> {
         .https_only(true)
         .redirect(redirect::Policy::none())
         .timeout(Duration::from_secs(12))
-        .user_agent(concat!("LightCraftLauncher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::LAUNCHER_USER_AGENT)
         .build()?;
     let profile = client
         .get(format!("{SESSION_PROFILE}{uuid}"))

@@ -1,4 +1,19 @@
+// Keep the id in sync with LCL/latest_version.json; local builds use the fallback time.
+const VERSION_ID: &str = "26w51c";
+const DEFAULT_VERSION_TIME: &str = "2026-12-20T01:53 +08:00";
+
 fn main() {
+    println!("cargo:rerun-if-env-changed=LCL_VERSION_TIME");
+    let version_time = std::env::var("LCL_VERSION_TIME")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_VERSION_TIME.to_owned());
+    assert!(
+        !version_time.contains(['\r', '\n']),
+        "LCL_VERSION_TIME 不能包含换行符"
+    );
+    println!("cargo:rustc-env=LCL_VERSION_ID={VERSION_ID}");
+    println!("cargo:rustc-env=LCL_VERSION_TIME={version_time}");
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         embed_windows_resources();
@@ -34,13 +49,12 @@ fn embed_windows_resources() {
             .parse::<u16>()
             .expect("Windows version components must fit in 16 bits")
     });
-    let product_version = env::var("CARGO_PKG_VERSION").expect("Cargo package version");
     fs::write(
         output_dir.join("launcher-version.h"),
         format!(
             "#define LCL_VERSION_NUM {major},{minor},{patch},0\n\
              #define LCL_FILE_VERSION \"{major}.{minor}.{patch}.0\"\n\
-             #define LCL_PRODUCT_VERSION \"{product_version}\"\n"
+             #define LCL_PRODUCT_VERSION \"{VERSION_ID}\"\n"
         ),
     )
     .expect("Write Windows resource version header");

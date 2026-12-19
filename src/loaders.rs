@@ -80,7 +80,7 @@ fn client() -> Result<&'static Client> {
             Client::builder()
                 .https_only(true)
                 .timeout(Duration::from_secs(25))
-                .user_agent(concat!("LightCraftLauncher/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::LAUNCHER_USER_AGENT)
                 .build()
         })
         .as_ref()

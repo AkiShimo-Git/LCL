@@ -11,6 +11,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$originalVersionTimeExists = Test-Path -LiteralPath Env:LCL_VERSION_TIME
+$originalVersionTime = $env:LCL_VERSION_TIME
+$buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
 $targetDirectory = Join-Path $PSScriptRoot 'target'
 $releaseDirectory = Join-Path $targetDirectory 'release'
 $stagingDirectory = Join-Path $releaseDirectory ".staging-$([Guid]::NewGuid().ToString('N'))"
@@ -18,6 +21,10 @@ $builds = @(
     @{ Target = 'x86_64-pc-windows-msvc'; Name = 'Light Craft Launcher.exe'; Machine = 0x8664 }
     @{ Target = 'i686-pc-windows-msvc'; Name = 'Light Craft Launcher x86.exe'; Machine = 0x014c }
 )
+
+function Get-ReleaseTimestamp {
+    return [DateTimeOffset]::Now.ToString("yyyy-MM-dd'T'HH:mm zzz", [Globalization.CultureInfo]::InvariantCulture)
+}
 
 function Invoke-RequiredCommand {
     param([string]$FilePath, [string[]]$Arguments, [string]$Description)
@@ -187,6 +194,9 @@ try {
         $signOptions += '/sm'
     }
 
+    $versionTime = Get-ReleaseTimestamp
+    $env:LCL_VERSION_TIME = $versionTime
+
     foreach ($build in $builds) {
         $buildOptions = @('build', '--release', '--locked', '--bin', 'LightCraftLauncher',
             '--target', $build.Target, '--target-dir', $targetDirectory)
@@ -216,6 +226,11 @@ try {
         Write-Output $releaseExecutable
     }
 } finally {
+    if ($originalVersionTimeExists) {
+        $env:LCL_VERSION_TIME = $originalVersionTime
+    } else {
+        Remove-Item Env:LCL_VERSION_TIME -ErrorAction SilentlyContinue
+    }
     if (Test-Path -LiteralPath $stagingDirectory -PathType Container) {
         $resolvedStaging = (Resolve-Path -LiteralPath $stagingDirectory).Path
         if ($resolvedStaging -eq $stagingDirectory) {
@@ -224,3 +239,8 @@ try {
     }
     Pop-Location
 }
+
+$buildTimer.Stop()
+Write-Host "VERSION_TIME: $versionTime"
+Write-Host "Build completed at: $(Get-ReleaseTimestamp)"
+Write-Host "Total build time: $($buildTimer.Elapsed.ToString('hh\:mm\:ss'))"

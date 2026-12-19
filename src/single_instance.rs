@@ -26,13 +26,23 @@ const POLL_INTERVAL: Duration = Duration::from_millis(40);
 pub struct LauncherInstance(OwnedHandle);
 
 impl LauncherInstance {
-    pub fn claim() -> io::Result<Option<Self>> {
+    pub fn claim(restarting: bool) -> io::Result<Option<Self>> {
         // Holding the mutex for the lifetime of the UI also covers WebView setup.
         let mutex = unsafe { CreateMutexW(null(), 0, INSTANCE_MUTEX) };
         if mutex.is_null() {
             return Err(io::Error::last_os_error());
         }
         let mutex = unsafe { OwnedHandle::from_raw_handle(mutex) };
+        if restarting {
+            return match unsafe { WaitForSingleObject(mutex.as_raw_handle(), 30_000) } {
+                WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Some(Self(mutex))),
+                WAIT_TIMEOUT => Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "等待旧版本启动器退出超时，请手动结束旧进程后重试",
+                )),
+                _ => Err(io::Error::last_os_error()),
+            };
+        }
         let class_name: Vec<u16> = WINDOW_CLASS.encode_utf16().chain([0]).collect();
         let deadline = Instant::now() + WINDOW_WAIT;
         loop {

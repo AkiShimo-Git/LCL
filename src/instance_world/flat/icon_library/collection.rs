@@ -138,7 +138,7 @@ async fn download() -> Result<Vec<u8>> {
         .redirect(redirect::Policy::none())
         .timeout(Duration::from_secs(45))
         .connect_timeout(Duration::from_secs(8))
-        .user_agent(concat!("LightCraftLauncher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::LAUNCHER_USER_AGENT)
         .build()?
         .get(ARCHIVE_URL)
         .send()

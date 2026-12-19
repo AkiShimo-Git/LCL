@@ -8,6 +8,7 @@ description = "A Windows desktop launcher for Minecraft Java Edition"
 anyhow = "1"
 base64 = "0.22"
 cesu8 = "1.1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 dioxus = { version = "0.7.10", default-features = false, features = ["desktop", "document", "minimal"] }
 flate2 = "1"
 futures-util = "0.3"

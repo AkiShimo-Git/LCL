@@ -1,10 +1,8 @@
 use std::{
-    fs::{self, File, OpenOptions},
-    mem::size_of,
-    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle, process::CommandExt},
+    fs::{self, OpenOptions},
+    os::windows::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
-    ptr::null_mut,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -12,18 +10,9 @@ use anyhow::{Context, Result, bail, ensure};
 use dioxus::desktop::wry;
 use reqwest::redirect::Policy;
 use tokio::io::AsyncWriteExt;
-use windows_sys::Win32::{
-    Security::{
-        Cryptography::{CERT_NAME_ATTR_TYPE, CertGetNameStringW, szOID_ORGANIZATION_NAME},
-        WinTrust::{
-            WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
-            WTD_CHOICE_FILE, WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, WTD_STATEACTION_CLOSE,
-            WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvCertFromChain,
-            WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
-        },
-    },
-    Storage::FileSystem::FILE_SHARE_READ,
-};
+use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+use crate::authenticode::verify_microsoft_signature;
 
 const BOOTSTRAPPER_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 const MAX_INSTALLER_BYTES: u64 = 16 * 1024 * 1024;
@@ -134,76 +123,6 @@ async fn download(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify_microsoft_signature(path: &Path, file: &File) -> Result<()> {
-    let filename = path
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect::<Vec<_>>();
-    let mut target = WINTRUST_FILE_INFO {
-        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
-        pcwszFilePath: filename.as_ptr(),
-        hFile: file.as_raw_handle(),
-        ..Default::default()
-    };
-    let mut options = WINTRUST_DATA {
-        cbStruct: size_of::<WINTRUST_DATA>() as u32,
-        dwUIChoice: WTD_UI_NONE,
-        dwUnionChoice: WTD_CHOICE_FILE,
-        Anonymous: WINTRUST_DATA_0 { pFile: &mut target },
-        dwStateAction: WTD_STATEACTION_VERIFY,
-        dwProvFlags: WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
-        ..Default::default()
-    };
-    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    // The filename, read handle, and target remain valid through both WinVerifyTrust calls.
-    let (status, is_microsoft) = unsafe {
-        let status = WinVerifyTrust(null_mut(), &mut action, (&raw mut options).cast());
-        let is_microsoft = status == 0 && microsoft_signer(options.hWVTStateData);
-        options.dwStateAction = WTD_STATEACTION_CLOSE;
-        WinVerifyTrust(null_mut(), &mut action, (&raw mut options).cast());
-        (status, is_microsoft)
-    };
-    ensure!(
-        status == 0,
-        "WebView2 安装程序签名校验失败（0x{:08X}）",
-        status as u32
-    );
-    ensure!(
-        is_microsoft,
-        "WebView2 安装程序签名者不是 Microsoft Corporation"
-    );
-    Ok(())
-}
-
-unsafe fn microsoft_signer(state: windows_sys::Win32::Foundation::HANDLE) -> bool {
-    // Trust-provider data and certificates are owned by the verification state.
-    unsafe {
-        let provider = WTHelperProvDataFromStateData(state);
-        if provider.is_null() {
-            return false;
-        }
-        let signer = WTHelperGetProvSignerFromChain(provider, 0, 0, 0);
-        if signer.is_null() {
-            return false;
-        }
-        let certificate = WTHelperGetProvCertFromChain(signer, 0);
-        if certificate.is_null() || (*certificate).pCert.is_null() {
-            return false;
-        }
-        let mut organization = [0_u16; 64];
-        let length = CertGetNameStringW(
-            (*certificate).pCert,
-            CERT_NAME_ATTR_TYPE,
-            0,
-            szOID_ORGANIZATION_NAME.cast(),
-            organization.as_mut_ptr(),
-            organization.len() as u32,
-        ) as usize;
-        length > 0
-            && String::from_utf16_lossy(&organization[..length - 1]) == "Microsoft Corporation"
-    }
-}
 pub(crate) fn disable_autofill(
     webview: &dioxus::desktop::wry::WebView,
 ) -> windows_core::Result<()> {
@@ -220,4 +139,3 @@ pub(crate) fn disable_autofill(
             .SetIsGeneralAutofillEnabled(false)
     }
 }
-

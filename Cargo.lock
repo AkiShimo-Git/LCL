@@ -9,6 +9,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "cesu8",
+ "chrono",
  "dioxus",
  "find-msvc-tools",
  "flate2",
