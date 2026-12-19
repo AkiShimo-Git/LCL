@@ -63,6 +63,17 @@ button .icon { flex: none; }
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+.dynamic-background {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+  pointer-events: none;
+  border: 0;
+}
+.launcher:has(> .dynamic-background) .page-shade { background-color: var(--wallpaper-tint); }
 .page-shade {
   position: absolute;
   inset: 0;
@@ -104,6 +115,13 @@ button .icon { flex: none; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.brand-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background: #000 var(--app-icon) center / contain no-repeat;
 }
 
 .topbar nav {
@@ -597,6 +615,8 @@ input::placeholder { color: #a7b8ce; opacity: .94; }
 .settings-row { min-height: 77px; }
 .settings-row + .settings-row, .settings-footer { border-top: 1px solid #bedafa19; }
 .personalization-controls { display: flex; align-items: center; gap: 8px; }
+.background-setting, .background-setting .personalization-controls { flex-wrap: wrap; }
+.background-setting .personalization-controls { margin-left: auto; }
 .theme-swatch, .theme-custom-color {
   position: relative;
   width: 34px;
@@ -662,6 +682,7 @@ input::placeholder { color: #a7b8ce; opacity: .94; }
   cursor: pointer;
 }
 .setting-segments.memory-modes { grid-template-columns: repeat(2, 1fr); width: 122px; }
+.setting-segments.theme-modes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .setting-segment input {
   position: absolute;
   width: 100%;

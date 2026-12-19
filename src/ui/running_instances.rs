@@ -76,6 +76,7 @@ pub(super) fn RunningInstances(app: App) -> Element {
             class: "running-instances",
             aria_label: "在运行实例",
             "data-expanded": expanded,
+            "data-running": count > 0,
             onpointerenter: move |_| hovered.set(true),
             onpointerleave: move |_| hovered.set(false),
             onfocusin: move |_| focused.set(true),

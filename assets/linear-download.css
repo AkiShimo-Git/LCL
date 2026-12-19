@@ -1,0 +1,410 @@
+/* The shell already supplies the workspace surface and its outer border. */
+.launcher[data-theme="linear-style"] .page-body.download-center {
+  --inset: 16px;
+  --row-gap: 12px;
+  --row-icon: 16px;
+  --meta-columns: clamp(144px, 24cqi, 308px) 76px 88px;
+  --picker-shadow: none;
+  container: downloads / inline-size;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+
+  & .panel:not(dialog) {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  & :is(.button, .field, .search) {
+    min-height: 30px;
+    padding: 5px 10px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  & :is(.field, .search, .pagination-page-button) { height: 30px; }
+  & .download-select { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  & .button.primary { padding: 7px 14px; font-size: 13px; }
+  & .icon-button { width: 30px; height: 30px; }
+  & .icon-button .icon { width: 16px; height: 16px; }
+  & .pagination { gap: 2px; font-size: 12px; }
+  & .pagination .action-icon { background: transparent; border: 0; }
+  & .pagination .action-icon:hover:not(:disabled) { background: var(--panel-hover); }
+  & .pagination-page-input { padding-inline: 4px; }
+  & :is(.pagination, .catalog-open-row, .resource-version-grid) { font-variant-numeric: tabular-nums; }
+
+  /* Horizontal views, with one source label for the entire collection. */
+  & .linear-download-views {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 7px var(--inset);
+    border-bottom: 1px solid var(--border);
+  }
+  & .linear-download-views h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  & .page-tabs {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    gap: 2px;
+  }
+  & .page-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  & .page-tab .icon { width: 14px; height: 14px; color: var(--icon); }
+  & .page-tab[aria-pressed="true"] .icon { color: inherit; }
+  & .page-tab[aria-pressed="true"]::after { display: none; }
+  & .linear-download-source { margin-left: auto; white-space: nowrap; font-size: 11px; color: var(--muted); }
+
+  /* Share the group line with the existing title/count without moving the controls
+     out of the catalog. Only the keyed list scrolls; status messages get their own row. */
+  & .linear-download-columns { display: none; }
+  & .catalog { flex: 1; min-height: 0; min-width: 0; }
+  @supports (grid-template-rows: subgrid) {
+    &:has(> .catalog) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: [views] auto [tools] auto [group] auto [notice] auto [items] minmax(0, 1fr);
+    }
+    & .linear-download-views { grid-area: views / 1; }
+    & .catalog {
+      grid-area: tools / 1 / -1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: subgrid;
+    }
+    & .catalog-toolbar {
+      grid-area: tools / 1 / notice;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      grid-template-rows: subgrid;
+      reading-flow: grid-rows;
+      gap: 0;
+      padding: 0;
+      min-height: 0;
+      border: 0;
+    }
+    & .catalog-toolbar > .version-type { grid-area: tools / 1; width: 108px; margin-left: var(--inset); }
+    & .catalog-toolbar > :is(.search, .resource-form) {
+      grid-area: tools / 2;
+      width: min(320px, calc(100% - 32px));
+      margin: 8px var(--inset);
+      flex-wrap: nowrap;
+    }
+    & .catalog-toolbar > .search { margin-left: 8px; }
+    & .resource-form .search { flex: 1; min-width: 0; }
+    & .catalog-toolbar > .pagination { grid-area: tools / 3; margin-right: 8px; }
+    & .catalog-toolbar > .action-icon { grid-area: tools / 4; margin-right: var(--inset); }
+    & .catalog-title {
+      grid-area: group / 1 / -1 / -1;
+      margin: 0;
+      padding: 6px var(--inset);
+      gap: var(--row-gap);
+      border-block: 1px solid var(--border);
+      background: var(--color-panel);
+    }
+    & .catalog-title h2 { font-size: 12px; line-height: 18px; color: var(--secondary-text); }
+    & .linear-download-columns {
+      display: grid;
+      grid-area: group / 1;
+      z-index: 1;
+      pointer-events: none;
+      justify-content: end;
+      align-items: center;
+      padding-right: calc(var(--inset) + var(--row-gap) + var(--row-icon));
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    & .linear-download-columns > :only-child { grid-column: 3; }
+    & .resource-refresh-status { grid-area: notice / 1; }
+    & :is(.version-list, .catalog-message) { grid-area: items / 1; }
+    & :is(.linear-download-columns, .version-list) { scrollbar-gutter: stable; }
+    &:not(:has(.version-list)) > .linear-download-columns { visibility: hidden; }
+  }
+
+  & .catalog-message {
+    overflow: auto;
+    min-height: 0;
+    padding: 32px var(--inset);
+    color: var(--secondary-text);
+  }
+  & .catalog-message small { color: var(--muted); font-size: 12px; }
+  & .resource-refresh-status { max-height: 18dvh; overflow: auto; padding: 8px var(--inset); }
+  & :is(.catalog-message, .resource-version-status)[role="alert"] > p,
+  & :is(.detail-note, .resource-install-help)[role="alert"] { color: var(--color-red); }
+
+  /* Games use one line; resources keep the summary under the title, not under the metadata. */
+  & .catalog-open-row {
+    min-height: 40px;
+    padding: 6px var(--inset);
+    gap: var(--row-gap);
+    border-bottom: 1px solid var(--border);
+    border-top: 0;
+  }
+  & .catalog-open-row:is(:hover, :focus-visible),
+  & .resource-version-row:is(:hover, :focus-within) { background: var(--panel-hover); }
+  & :is(.catalog-title, .catalog-open-row) > .icon { width: var(--row-icon); height: var(--row-icon); }
+  & .catalog-open-row > .icon { opacity: .55; }
+  & .catalog-open-row:is(:hover, :focus-visible) > .icon { opacity: 1; }
+  & .catalog-open-row strong { font-size: 13px; line-height: 18px; }
+  & .version-row .row-text { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  & .version-row strong { overflow-wrap: anywhere; }
+  & .version-row time { flex: none; color: var(--muted); font-size: 12px; }
+  & .resource-row { min-height: 52px; }
+  & .resource-row .resource-icon { width: 28px; height: 28px; border-radius: 6px; }
+  & .resource-row .row-text {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 16px;
+  }
+  & .resource-byline { font-size: 11px; }
+  & .resource-summary { min-width: 0; overflow: hidden; }
+  & .resource-tag { padding-inline: 6px; }
+  & :is(.resource-meta, .linear-download-columns) {
+    grid-template-columns: var(--meta-columns);
+    column-gap: 12px;
+    text-align: right;
+  }
+  & .resource-meta {
+    grid-area: 1 / 2 / 3;
+    display: grid;
+    margin: 0;
+    font-size: 11px;
+  }
+  & .linear-download-columns > :first-child:not(:only-child),
+  & .resource-meta .resource-compatibility { text-align: left; }
+  /* Counts and dates are both optional in ResourceRow; their positions cannot be inferred by index. */
+  & .resource-meta > span { grid-row: 1; justify-content: end; }
+  & .resource-meta > .resource-compatibility { grid-column: 1; }
+  & .resource-meta > span[data-tooltip^="下载次数"] { grid-column: 2; }
+  & .resource-meta > span[data-tooltip^="最近更新"] { grid-column: 3; }
+  & .resource-meta > span:last-child { display: none; }
+
+  /* Game configuration and the install target share a single split work surface. */
+  & > .back-link {
+    min-height: 38px;
+    max-width: 100%;
+    margin: 0;
+    padding: 0 var(--inset);
+    font-size: 12px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  & > .page-heading { margin: 0; }
+  & > .page-heading h1 { font-size: 16px; line-height: 22px; }
+  & > .page-heading p { font-size: 12px; line-height: 18px; }
+  &:has(> .detail-panel) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    align-content: start;
+  }
+  & .detail-heading { padding: 12px var(--inset) 12px 0; }
+  & .detail-heading > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding-left: var(--inset);
+    border-left: 1px solid var(--border);
+  }
+  & .detail-heading p { margin: 0 0 0 auto; }
+  & .panel.detail-panel {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 32cqi, 360px);
+    border-block: 1px solid var(--border);
+  }
+  & .detail-section { min-width: 0; padding: var(--inset); }
+  & .detail-section:first-child {
+    grid-area: 1 / 1 / 3;
+    border-right: 1px solid var(--border);
+  }
+  & .detail-section:has(.install-instance-name) { grid-area: 1 / 2; border: 0; }
+  & .detail-section h2, & .install-instance-name > span {
+    color: white;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 500;
+  }
+  & .loader-types {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    margin-top: 12px;
+    gap: 4px;
+  }
+  & .button.loader-type { padding-inline: 4px; }
+  & .loader-type.chosen { background: var(--panel-hover); border-color: var(--focus-border); }
+  & .loader-version {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 12px;
+    margin-top: 12px;
+    color: var(--secondary-text);
+    font-size: 12px;
+  }
+  & .install-instance-name { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+  & .loader-version :is(.field, .download-select) { width: 100%; min-width: 0; max-width: none; }
+  & .detail-note { flex-wrap: wrap; margin-top: 8px; font-size: 12px; overflow-wrap: anywhere; }
+  & .detail-panel .settings-footer {
+    grid-area: 2 / 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    padding: 0 var(--inset) var(--inset);
+    border: 0;
+    gap: 12px;
+  }
+  & .install-destination { font-size: 12px; overflow-wrap: anywhere; }
+  & .detail-panel :is(.install-result, .progress-box) {
+    grid-column: 1 / -1;
+    padding: 12px var(--inset);
+    border-top: 1px solid var(--border);
+    border-bottom: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* Keep the project inspector next to both the project summary and its releases. */
+  &:has(> .resource-detail-layout) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(192px, 26%, 272px);
+    grid-template-rows: auto auto 1fr;
+    min-height: 100%;
+  }
+  &:has(> .resource-detail-layout) > .back-link {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  & .resource-detail-layout { display: contents; }
+  & .resource-detail-heading {
+    min-width: 0;
+    padding: 12px var(--inset);
+    border-top: 1px solid var(--border);
+  }
+  & .resource-detail-heading .resource-icon { width: 32px; height: 32px; }
+  & .resource-detail-heading .resource-title { flex-wrap: wrap; row-gap: 0; }
+  & .resource-title h1 { white-space: normal; }
+  & .resource-detail-heading .resource-byline { max-width: 100%; font-size: 12px; }
+  & .resource-hero-meta { gap: 4px 12px; font-size: 11px; }
+  & .resource-versions-toolbar, & .resource-versions-title {
+    min-height: 46px;
+    padding: 7px var(--inset);
+    margin: 0;
+    border-block: 1px solid var(--border);
+    gap: 6px;
+  }
+  & .resource-versions-title, & .resource-versions-toolbar h2 {
+    font-size: 13px;
+    line-height: 30px;
+    margin-right: 0;
+  }
+  & .resource-versions-toolbar .download-select {
+    width: clamp(106px, 15cqi, 168px);
+    min-width: 0;
+    max-width: none;
+    padding-inline: 8px;
+  }
+  & .resource-versions-toolbar .pagination { margin-left: auto; }
+  & .resource-version-grid {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) 76px 56px 30px;
+    gap: 8px;
+    padding: 6px var(--inset);
+  }
+  & .resource-version-columns { background: var(--color-panel); }
+  & .resource-version-grid .resource-version-popularity { display: block; text-align: right; }
+  & .resource-version-summary { min-height: 46px; }
+  & .resource-release-toggle { min-height: 30px; }
+  & .resource-release-toggle::before {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border: solid var(--muted);
+    border-width: 0 1px 1px 0;
+    transform: rotate(-45deg);
+  }
+  & .resource-release-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+  & .resource-release-channel { flex-basis: 20px; height: 20px; }
+  & .resource-release-name, & .resource-version-compatibility { gap: 0; }
+  & .resource-version-summary time { color: var(--muted); }
+  & .resource-version-files { padding: 8px var(--inset); }
+  & .resource-version-files p { font-size: 12px; }
+  & .resource-version-status { padding: 24px var(--inset); text-align: center; }
+  & .resource-sidebar {
+    grid-area: 2 / 2 / 4;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 0;
+    border-left: 1px solid var(--border);
+  }
+  & .panel.resource-sidebar-panel { padding: 12px var(--inset); border-top: 1px solid var(--border); }
+  & .resource-sidebar-panel h2 { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  & .resource-sidebar-link { min-height: 28px; }
+  & .resource-sidebar-link:hover:not(:disabled) { background: var(--color-panel); }
+  & .resource-dependency .resource-icon { flex-basis: 24px; width: 24px; height: 24px; }
+  & .resource-creator-avatar { flex-basis: 16px; }
+
+  & .resource-install-dialog {
+    width: min(480px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    overflow: auto;
+    box-shadow: none;
+  }
+  & .resource-install-dialog form {
+    grid-template-columns: 76px minmax(0, 1fr);
+    align-items: center;
+    padding: var(--inset);
+    gap: 12px;
+  }
+  & .resource-install-dialog :is(header, footer) { grid-column: 1 / -1; margin: 0; }
+  & .resource-install-dialog header { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  & .resource-install-dialog header h2 { font-size: 16px; }
+  & .resource-install-dialog label { margin: 0; }
+  & .resource-install-dialog .field { min-width: 0; width: 100%; }
+  & .resource-install-help { grid-column: 2; margin: -4px 0 0; }
+  & .resource-install-dialog footer { padding-top: 12px; border-top: 1px solid var(--border); }
+
+  /* The available pane is narrowest just before the navigation rail collapses. */
+  @container downloads (max-width: 760px) {
+    & .loader-types { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    & .resource-row .row-text { column-gap: 8px; }
+    & .resource-summary .resource-tag + .resource-tag { display: none; }
+    & .resource-version-grid { gap: 6px; }
+  }
+  @container downloads (max-width: 640px) {
+    & .page-tab { padding-inline: 7px; }
+    & .linear-download-source { display: none; }
+    & .resource-summary .resource-tag { display: none; }
+    & :is(.linear-download-columns, .resource-meta) { grid-template-columns: 108px 72px 88px; }
+    & .panel.detail-panel { grid-template-columns: minmax(0, 1fr); }
+    & .detail-section:first-child { grid-row: 1; border: 0; }
+    & .detail-section:has(.install-instance-name) { grid-area: 2 / 1; border-top: 1px solid var(--border); }
+    & .detail-panel .settings-footer { grid-area: 3 / 1; }
+    & :is(.resource-detail-heading, .resource-versions, .resource-sidebar) { grid-column: 1 / -1; }
+    & .resource-sidebar { grid-row: auto; border-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & *, & *::before, & *::after { transition: none; }
+  }
+}

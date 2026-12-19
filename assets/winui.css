@@ -1,0 +1,494 @@
+/* WinUI shell. The WebView resolves light-dark() against the selected app mode. */
+:root:has(.launcher[data-theme="winui"]) { color-scheme: light dark; }
+.launcher[data-theme="winui"] {
+  &[data-winui-mode="light"] { color-scheme: light; }
+  &[data-winui-mode="dark"] { color-scheme: dark; }
+  --canvas: light-dark(#eef3f9, #202329);
+  --layer: light-dark(#f8f9fc, #28292d);
+  --card: light-dark(#fff, #333438);
+  --control: light-dark(#ffffffc9, #ffffff0f);
+  --control-hover: light-dark(#f7f7f7, #ffffff18);
+  --subtle: light-dark(#00000009, #ffffff10);
+  --pressed: light-dark(#00000010, #ffffff17);
+  --text: light-dark(#1a1a1a, #fff);
+  --muted: light-dark(#5d5e61, #c6c6c8);
+  --icon: light-dark(#45464a, #e5e5e5);
+  --border: light-dark(#00000012, #ffffff12);
+  --strong-border: light-dark(#0000003b, #ffffff38);
+  --accent: light-dark(#005fb8, #60cdff);
+  --active: var(--accent);
+  --theme-color: var(--accent);
+  --theme-foreground: light-dark(#fff, #001e2b);
+  --theme-hover: light-dark(#196ebf, #58bde9);
+  --theme-outline: light-dark(#00000010, #ffffff10);
+  --success: light-dark(#0f7b0f, #6ccb5f);
+  --warning: light-dark(#895400, #fce100);
+  --error: light-dark(#b10e1c, #ff99a4);
+  --glass: var(--card);
+  --scrollbar-thumb: light-dark(#0006, #fff6);
+  --picker-bg: light-dark(#fcfcfc, #2e2e2e);
+  --picker-shadow: 0 8px 20px #0002, 0 2px 5px #0001;
+  --picker-panel-radius: 8px;
+  --picker-panel-padding: 4px;
+  --picker-item-radius: 4px;
+  --picker-item-gap: 2px;
+  --picker-item-height: 34px;
+  --picker-item-padding: 6px 12px;
+  --picker-item-hover: var(--subtle);
+  --body-width: 1152px;
+  --window-edge: 16px;
+  --window-controls-width: 138px;
+  --window-button-gap: 0px;
+  --topbar-height: 48px;
+  --header-control-height: 32px;
+  --header-actions-gap: 8px;
+  --gutter: 32px;
+  --rail: 48px;
+  --pane-width: 240px;
+  --motion: 120ms cubic-bezier(.1, .9, .2, 1);
+  color: var(--text);
+  background: var(--canvas);
+  border-radius: 0;
+  font: 400 14px/20px "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  grid-template: var(--topbar-height) minmax(0, 1fr) / var(--rail) minmax(0, 1fr);
+  &:has(.winui-pane[data-expanded="true"][data-overlay="false"]) { --rail: var(--pane-width); }
+  & :is(h1, h2, h3, strong) { font-weight: 600; letter-spacing: 0; }
+  & .icon { stroke-width: 1.55; }
+  & :is(button, input, textarea, select) { font-family: inherit; letter-spacing: 0; }
+  & :is(button, select, input[type="checkbox"], .setting-segment) { cursor: default; }
+  & :focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+  & :disabled { opacity: .45; }
+  & .winui-symbol, & .settings-row::before {
+    font: 400 16px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets";
+    text-align: center;
+  }
+
+  /* TitleBar and NavigationView share the window background. */
+  & .winui-titlebar {
+    grid-column: 1 / -1;
+    padding: 0;
+    align-items: center;
+    grid-template-columns: 1fr minmax(190px, min(34vw, 440px)) 1fr;
+    gap: 8px;
+  }
+  & .winui-title-start, & .brand, & .header-actions { display: flex; align-items: center; }
+  & .winui-title-start { min-width: 0; padding-left: 4px; }
+  & .winui-title-start .icon-button { width: 40px; height: 36px; }
+  & .brand { gap: 9px; margin-left: 12px; color: var(--text); font: 400 12px/20px "Segoe UI", sans-serif; }
+  & .brand-mark { border-radius: 4px; }
+  & .header-actions { justify-self: end; }
+  & .window-controls .icon-button { width: 46px; height: var(--topbar-height); border-radius: 0; background: none; }
+  & .window-controls .icon { width: 18px; height: 18px; stroke-width: 1.4; }
+  & .window-controls .window-close:hover { background: #c42b1c; color: #fff; }
+  & .account-pill {
+    max-width: 152px;
+    width: auto;
+    padding: 4px 8px;
+    font-size: 13px;
+    color: var(--text);
+    background: transparent;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  & .account-name { color: inherit; font-size: inherit; }
+  & .avatar { color: var(--icon); background: var(--pressed); border-radius: 50%; }
+  & .account-pill .avatar { flex: 0 0 24px; width: 24px; height: 24px; }
+  & .account-menu { top: 46px; right: calc(var(--window-controls-width) + var(--header-actions-gap)); }
+  & .winui-pane {
+    grid-area: 2 / 1;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: var(--rail);
+    padding: 8px 4px;
+    overflow: hidden auto;
+  }
+  & .winui-pane[data-expanded="true"] { padding-right: 8px; }
+  & .winui-pane[data-overlay="true"] {
+    width: var(--pane-width);
+    z-index: 9;
+    background: var(--picker-bg);
+    border-radius: 0 8px 8px 0;
+    box-shadow: var(--picker-shadow);
+  }
+  & .winui-dismiss { position: absolute; inset: 0; z-index: 8; }
+  & .nav-button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    height: 38px;
+    padding-inline: 12px;
+    color: var(--text);
+    border-radius: 4px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  & .nav-button[data-page="user"] { margin-top: auto; }
+  & .nav-button.active { background: var(--pressed); }
+  & .nav-button.active::before, & .picker-item[aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: calc(50% - 8px);
+    width: 3px;
+    height: 16px;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+
+  /* The content layer meets the window at the right and bottom edges. */
+  & :is(.page-scroll, .home-launch-area) {
+    position: static;
+    grid-area: 2 / 2;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+    overflow: auto;
+    margin: 0;
+    padding: 28px var(--gutter) 32px;
+    border: solid var(--border);
+    border-width: 1px 0 0 1px;
+    border-radius: 8px 0 0;
+    background: var(--layer);
+    animation: none;
+  }
+  & .page-body { width: 100%; padding: 0; }
+  & .page-body:has(> .catalog) { min-height: 330px; }
+  & .page-heading { margin: 0 0 20px; }
+  & .page-heading h1 { color: var(--text); font: 600 28px/36px "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+  & .page-heading p { color: var(--muted); margin-top: 4px; font-size: 13px; line-height: 18px; }
+  & :is(.library-heading, .page-heading-with-tabs) { flex-direction: column; align-items: stretch; gap: 16px; margin-bottom: 16px; }
+  & .library-heading-actions { flex: none; justify-content: space-between; flex-wrap: wrap; }
+  & .library-directory { flex: 0 1 320px; }
+  & .library-directory .directory-trigger { max-width: 100%; width: 100%; }
+  & .page-tabs {
+    max-width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    gap: 22px;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    border-radius: 0;
+  }
+  & .page-tab { flex: none; min-height: 36px; padding: 0 1px 6px; font-size: 14px; color: var(--muted); border-radius: 3px; }
+  & .page-tabs .page-tab:is(:hover, [aria-pressed="true"]) { background: transparent; color: var(--text); }
+  & .page-tabs .page-tab-highlight { inset-block: auto 0; height: 3px; border-radius: 2px; background: var(--accent); }
+  & .instance-settings-tabs { margin-bottom: 16px; }
+  & .back-link { color: var(--accent); font-size: 14px; margin-bottom: 12px; }
+  & .back-link:hover { text-decoration: underline; }
+
+  /* Quick launch and the four settings shortcuts use the same content column. */
+  & .home-launch-area {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    align-items: start;
+    gap: 18px 24px;
+    padding-inline: max(var(--gutter), (100% - var(--body-width)) / 2);
+  }
+  & .home-launch-area .page-heading { margin: 0; }
+  & .running-instances { grid-column: 2; justify-self: end; max-width: 100%; border: 0; background: none; backdrop-filter: none; }
+  & .running-instances-summary { grid-row: 1; min-height: 36px; justify-content: end; color: var(--muted); border-radius: 4px; padding-inline: 8px; }
+  & .running-instances-clip { grid-row: 2; }
+  & .running-instances { grid-template-rows: 36px 0fr; }
+  & .running-instances[data-expanded="true"] { grid-template-rows: 36px 1fr; }
+  & .running-instances-summary .icon { transform: none; }
+  & .running-instances[data-expanded="true"] .running-instances-summary .icon { transform: rotate(180deg); }
+  & .running-instances-summary::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--strong-border); }
+  & .running-instances[data-running="true"] .running-instances-summary::before { background: var(--success); }
+  & .running-instances-list { min-width: min(340px, 100%); border-radius: 8px; background: var(--card); }
+  & .running-instance-activity { color: var(--muted); }
+  & .running-instance-activity span { color: var(--warning); }
+  & .launch-dock {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--card);
+    border-radius: 8px;
+    backdrop-filter: none;
+  }
+  & .launch-info {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    min-height: clamp(130px, 24vh, 220px);
+    padding: 24px;
+    gap: 16px;
+    color: white;
+    background: light-dark(#145798, #102b50);
+  }
+  & .winui-wallpaper, & .winui-starry, & .winui-starry > *, & .launch-info::after {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  & .winui-wallpaper, & .winui-starry { z-index: -2; }
+  & .winui-wallpaper, & .winui-starry > * { width: 100%; height: 100%; object-fit: cover; }
+  & .winui-starry > * { object-position: 100% 50%; }
+  @media (prefers-reduced-motion: reduce) {
+    & .winui-starry video { display: none; }
+  }
+  & .launch-info::after {
+    z-index: -1;
+    content: "";
+    background: linear-gradient(90deg, #061731bd, #06173180 38%, transparent 82%);
+  }
+  & .launch-info:has(.winui-starry)::after {
+    background: linear-gradient(90deg, #05112ad9, #061533b8 30%, #06153340 53%, transparent 73%);
+  }
+  & .launch-copy h2 { font-size: 26px; line-height: 34px; }
+  & .launch-copy p { font-size: 14px; color: #ffffffeb; }
+  & .launch-icon { width: 52px; height: 52px; background: #ffffff24; border-radius: 8px; color: white; }
+  & .launch-actions { grid-template-columns: auto minmax(0, 314px) 1fr; align-items: center; gap: 16px; padding: 16px 24px; }
+  & .launch-actions .primary { min-width: 128px; justify-self: end; }
+  & .launch-overview { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+  & .launch-overview h2 { grid-column: 1 / -1; margin-bottom: 4px; font-size: 16px; line-height: 22px; }
+  & .overview-row {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) 16px;
+    gap: 2px 16px;
+    align-items: center;
+    align-content: center;
+    min-height: 72px;
+    padding: 12px 18px;
+    text-align: left;
+  }
+  & .overview-row .icon { grid-row: 1 / 3; color: var(--icon); }
+  & .overview-row .icon:last-child { grid-column: 3; width: 16px; height: 16px; }
+  & .overview-row span { grid-area: 2 / 2; font-size: 12px; line-height: 16px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* Common controls, including the native select popup and keyboard focus. */
+.launcher[data-theme="winui"] {
+  & :is(.button, .icon-button, .picker-item, .nav-button, .overview-row, .account-pill, .command-trigger) {
+    transition: color var(--motion), background-color var(--motion), border-color var(--motion);
+  }
+  & .button { min-height: 32px; border-radius: 4px; font-size: 14px; line-height: 20px; font-weight: 400; padding: 4px 12px; }
+  & .button:active:not(:disabled) { transform: none; }
+  & .icon-button { border-radius: 4px; color: var(--icon); }
+  & :is(.action-icon, .more-about-link) { width: 32px; height: 32px; }
+  & :is(.icon-button, .account-pill, .nav-button, button.running-instances-summary):hover:not(:disabled),
+  & .account-pill[aria-expanded="true"] { color: var(--text); background: var(--subtle); }
+  & .window-controls .window-close:hover:not(:disabled) { color: white; background: #c42b1c; }
+  & :is(.secondary, .action-icon, .more-about-link, .field, .search, .command-trigger, .button.danger) {
+    background: var(--control);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-bottom-color: light-dark(#0003, #0006);
+    border-radius: 4px;
+  }
+  & :is(.secondary, .action-icon, .more-about-link, .field, .search, .command-trigger, .button.danger):hover:not(:disabled) {
+    background: var(--control-hover);
+    border-color: var(--border);
+    border-bottom-color: var(--strong-border);
+  }
+  & :is(.button, .icon-button, .nav-button):active:not(:disabled) { background-color: var(--pressed); }
+  & :is(.primary, .loader-type.chosen) { background: var(--theme-color); color: var(--theme-foreground); border-color: var(--theme-outline); }
+  & :is(.primary, .loader-type.chosen):hover:not(:disabled) { background: var(--theme-hover); }
+  & :is(.primary, .loader-type.chosen):active:not(:disabled) { background: var(--theme-color); opacity: .8; }
+  & :is(.danger, .instance-stop, .remove-instance, .account-remove, .directory-remove):not(:disabled) { color: var(--error); }
+  & .instance-favorite[aria-pressed="true"] { color: var(--accent); }
+  & :is(.field, .search, .command-trigger) {
+    height: 32px;
+    padding-inline: 11px;
+    font-size: 14px;
+    border-bottom-color: light-dark(#838383, #999);
+  }
+  & textarea.field { height: auto; }
+  & .search { flex-direction: row-reverse; }
+  & .search input { min-width: 0; outline: none; }
+  & .search .icon, & input::placeholder { color: var(--muted); opacity: 1; }
+  & :is(.search, .field):focus-within:not(:disabled) {
+    border-color: var(--border);
+    border-bottom-color: var(--accent);
+    box-shadow: inset 0 -1px var(--accent);
+    background: var(--card);
+    outline: none;
+  }
+  & .field[aria-invalid="true"]:is(:focus, :not(:focus)) { border-color: var(--error); box-shadow: none; }
+  & .number-field input { padding-inline-end: 44px; }
+  & .number-field span { top: 50%; translate: 0 -50%; }
+  & .pagination-page-input { padding-inline: 2px; }
+  & .pagination-page-button { height: 32px; border-radius: 4px; }
+  & .setting-segments { gap: 2px; padding: 2px; border-radius: 6px; background: var(--subtle); border-color: var(--border); }
+  & .setting-segment span { min-height: 28px; color: var(--text); font-weight: 400; font-size: 13px; border-radius: 4px; }
+  & .setting-segment:hover span { background: var(--subtle); }
+  & .setting-segment:active span { background: var(--pressed); }
+  & .setting-segment input:checked + span { color: var(--theme-foreground); background: var(--accent); }
+  & .setting-segment:hover input:checked + span { background: var(--theme-hover); }
+  & .setting-segment:active input:checked + span { background: var(--accent); opacity: .85; }
+  & .setting-segment input:focus-visible + span { outline-color: var(--text); outline-offset: 1px; }
+  & .setting-switch { width: 40px; height: 20px; padding: 3px; border-color: var(--muted); color: var(--muted); background: transparent; }
+  & .setting-switch::before { width: 12px; height: 12px; transition: scale var(--motion); }
+  & .setting-switch:hover:not(:disabled)::before { scale: 1.14; }
+  & .setting-switch:checked { background: var(--accent); color: var(--theme-foreground); border-color: transparent; }
+  & .setting-switch:focus-visible { outline-offset: 2px; }
+  & .picker-item { position: relative; color: var(--text); font-size: 14px; }
+  & .download-select option { background: var(--picker-bg); color: var(--text); }
+  & .download-select option:hover, & .picker-item:hover { background: var(--subtle); }
+  & .download-select option:checked, & .picker-item[aria-pressed="true"] { background: var(--pressed); color: var(--text); }
+  & .download-select option:checked { box-shadow: inset 3px 0 var(--accent); }
+  & .command-trigger { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); }
+  & .command-trigger .icon { width: 17px; height: 17px; }
+  & .command-menu[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 4px;
+    width: min(480px, 80vw);
+    height: var(--picker-panel-height);
+    margin: 8px auto auto;
+    padding: 4px;
+  }
+  & .command-menu .search { width: 100%; }
+  & .command-options { overflow-y: auto; overscroll-behavior: contain; }
+  & .command-options [hidden] { display: none; }
+  & .command-options button { width: 100%; }
+  & .command-options small { margin-left: auto; color: var(--muted); }
+}
+
+/* SettingsCard rows, collections and detail pages. */
+.launcher[data-theme="winui"] {
+  & :is(.panel, .overview-row, .settings-row) {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    backdrop-filter: none;
+  }
+  & .panel:is(.settings, .personalization-settings) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    overflow: visible;
+    border: none;
+    background: none;
+  }
+  & .settings-row { min-height: 68px; gap: 16px; padding: 12px 18px; }
+  & .settings-row::before { content: var(--setting-icon, "\e8b7") / ""; flex: 0 0 20px; font-size: 19px; }
+  & .settings-row:has(:is(#java-path, #instance-java)) { --setting-icon: "\e7f4"; }
+  & .settings-row:has(#java-download-version) { --setting-icon: "\e896"; }
+  & .settings-row:has(#vanilla-optimized-launch) { --setting-icon: "\e945"; }
+  & .settings-row:has(:is(#memory-mode-title, #instance-memory-mode)) { --setting-icon: "\e950"; }
+  & .settings-row:has(#download-source-title) { --setting-icon: "\e774"; }
+  & .settings-row:has(#launcher-theme-title) { --setting-icon: "\e790"; }
+  & .settings-row:has(#winui-color-title) { --setting-icon: "\e793"; }
+  & .settings-row:has(#background-image-title) { --setting-icon: "\e91b"; }
+  & .settings-row:has(#startup-animation-title) { --setting-icon: "\e768"; }
+  & .settings-row:has(:is(#launcher-update-status, #mcjre-update-status)) { --setting-icon: "\e895"; }
+  & .settings-row:has(#launcher-auto-update) { --setting-icon: "\e777"; }
+  & .settings-row:has(:is(#launcher-snapshots, #mcjre-beta)) { --setting-icon: "\e9d9"; }
+  & .settings-row:has(#instance-name) { --setting-icon: "\e70f"; }
+  & .settings-row:has(.instance-icon-controls) { --setting-icon: "\eb9f"; }
+  & .instance-settings .settings-row:has(+ .instance-settings-actions) { --setting-icon: "\e80f"; }
+  & .setting-copy :is(h2, label) { font-size: 14px; font-weight: 400; }
+  & .setting-copy p { margin-top: 2px; white-space: normal; line-height: 16px; overflow-wrap: anywhere; }
+  & .settings-footer { padding: 16px 20px; flex-wrap: wrap; border-color: var(--border); }
+  & .instance-settings-actions { border: none; padding-inline: 0; gap: 8px; }
+  & .row { gap: 12px; padding: 12px 16px; min-height: 64px; }
+  & :is(.row, .detail-section, .account-panel-heading, .catalog-toolbar, .running-instance-row, .resource-version-row, .resource-version-columns) { border-color: var(--border); }
+  & .row-text p { margin-top: 2px; }
+  & :is(.instance-row, .instance-resource-entry, .account-list .row, .catalog-toolbar, .resource-form, .resource-versions-toolbar, .device-flow, .account-heading) { flex-wrap: wrap; }
+  & :is(.instance-row, .instance-resource-entry, .account-list .row) .row-text { flex: 1 1 140px; }
+  & :is(.catalog-open-row, .resource-version-row, .flat-world-layer-block):is(:hover, :focus-visible) { background: var(--subtle); }
+  & :is(.overview-row, .more-credit):hover { background: var(--control-hover); border-color: var(--border); }
+  & .tile-icon:not(.launch-icon), & .empty-icon { border-radius: 6px; color: var(--accent); background: var(--subtle); border-color: var(--border); }
+  & .instance-row[data-active="true"] .tile-icon { border-color: var(--accent); }
+  & .account-add-fields { --control-height: 32px; }
+  & .account-panel-heading { font-weight: 600; font-size: 16px; }
+  & .device-code { font-size: 14px; letter-spacing: 0; }
+  & .catalog-toolbar { min-height: 56px; padding: 10px 16px; gap: 8px; }
+  & .catalog-toolbar .search { width: 192px; }
+  & .catalog-title .icon { color: var(--icon); }
+  & .pagination { gap: 4px; }
+  & .version-category-icon { width: 32px; height: 32px; }
+  & .resource-detail-layout { grid-template-columns: minmax(0, 1fr) minmax(206px, 27%); }
+  & .resource-sidebar { gap: 8px; }
+  & .resource-versions-toolbar .download-select { min-width: 100px; padding-inline: 8px; }
+  & .resource-version-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 80px 50px 32px; gap: 6px; }
+  & :is(.resource-tag, .resource-version-files, .resource-creator-avatar) { background: var(--subtle); color: var(--muted); }
+  & .resource-release-channel { color: var(--muted); background: var(--subtle); border-radius: 4px; }
+  & .resource-release-channel[data-channel="Release"], & .launch-mod-result-success h3, & .current-account { color: var(--success); }
+  & .resource-release-channel[data-channel="Beta"], & .launch-failure-cause h3 { color: var(--warning); }
+  & .resource-release-channel[data-channel="Alpha"], & :is(.file-download-error, .launch-mod-result-error h3, .resource-refresh-error, .flat-world-error, .account-feedback, .install-result p) { color: var(--error); }
+  & .resource-sidebar-panel p, & .resource-sidebar-link { color: var(--text); }
+  & .resource-sidebar-link:hover { color: var(--accent); }
+  & .more-about-brand h2 { font-size: 22px; }
+  & .more-brand-icon { border-radius: 6px; background: #0067c0; }
+  & .more-credit { gap: 12px; min-height: 64px; padding: 12px 16px; }
+  & .more-credit-icon { width: 32px; height: 32px; }
+  & .more-credits { gap: 8px; }
+  & .progress-box { border-color: var(--border); background: var(--subtle); }
+  & .progress-box span { color: var(--muted); }
+  & .progress-box .progress-track { background: var(--border); height: 3px; }
+  & .spinner { border-color: var(--border); border-top-color: var(--accent); }
+}
+
+/* Flyouts and ContentDialog use an opaque surface above the content layer. */
+.launcher[data-theme="winui"] {
+  & :is(.picker-menu, .command-menu, .launcher-tooltip, .toast, .popconfirm, .download-float-surface) {
+    color: var(--text);
+    background: var(--picker-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--picker-shadow);
+  }
+  & .launcher-tooltip { border-radius: 4px; }
+  & .toast { left: auto; right: 20px; --toast-accent: var(--success); }
+  & .toast.error { --toast-accent: var(--error); }
+  & .download-ring::before { background: conic-gradient(var(--accent) var(--download-angle), var(--border) 0); }
+  & .download-float:not(:hover) .download-float-surface { background: transparent; box-shadow: none; border-color: transparent; }
+  & .download-float:hover .download-float-surface { border-radius: 8px; }
+  & dialog::backdrop { background: #0005; backdrop-filter: none; }
+  & .command-menu::backdrop { background: transparent; }
+  & :is(.resource-install-dialog, .world-create-main, .flat-world-editor, .launch-failure-panel) {
+    color: var(--text);
+    background: var(--picker-bg);
+    border-radius: 8px;
+    box-shadow: 0 16px 40px #0003;
+  }
+  & .resource-install-dialog:is(.launch-failure-dialog, .world-create-dialog) { background: transparent; border: 0; box-shadow: none; }
+  & .resource-install-dialog header h2 { font-size: 20px; line-height: 28px; }
+  & .resource-install-dialog:not(.world-create-dialog, .launch-failure-dialog) > form { padding: 24px 24px 0; }
+  & .resource-install-dialog:not(.world-create-dialog, .launch-failure-dialog) > form > footer {
+    margin: 16px -24px 0;
+    padding: 20px 24px;
+    background: var(--subtle);
+    border-top: 1px solid var(--border);
+  }
+  & .resource-install-dialog > form > footer .button { flex: 1; }
+  & .launch-failure-body :is(p, ol, ul), & .launch-mod-changes strong { color: var(--text); }
+  & .launch-failure-evidence pre { color: var(--text); background: var(--subtle); }
+  & .launch-mod-new-version, & .launch-mod-repair .launch-failure-status { color: var(--accent); }
+}
+
+@media (max-width: 1100px) {
+  .launcher[data-theme="winui"] {
+    --gutter: 24px;
+    --pane-width: 216px;
+    & .account-pill { max-width: 120px; }
+    & .library-directory { flex-basis: 280px; }
+    & .instance-settings-tabs { gap: 16px; }
+    & .resource-version-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 78px 32px; }
+    & .resource-version-popularity { display: none; }
+  }
+}
+@media (max-width: 960px) {
+  .launcher[data-theme="winui"] {
+    & .account-pill { padding-inline: 4px; }
+    & .account-pill > :not(.avatar, .picker-indicator) { display: none; }
+  }
+}
+@media (max-height: 560px) {
+  .launcher[data-theme="winui"] {
+    & :is(.page-scroll, .home-launch-area) { padding-block: 16px; }
+    & .home-launch-area { row-gap: 10px; }
+    & .launch-info { min-height: 104px; }
+    & .launch-actions { padding-block: 10px; }
+    & .launch-overview { margin-top: 4px; }
+    & .overview-row { min-height: 58px; padding-block: 8px; }
+  }
+}

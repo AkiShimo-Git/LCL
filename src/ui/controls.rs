@@ -143,13 +143,14 @@ pub(super) fn TextArea(
 
 #[component]
 pub(super) fn SearchInput(
-    oninput: EventHandler<FormEvent>,
-    #[props(extends = GlobalAttributes, extends = input)] attributes: Vec<Attribute>,
+    oninput: Option<EventHandler<FormEvent>>,
+    #[props(extends = GlobalAttributes, extends = input)] mut attributes: Vec<Attribute>,
 ) -> Element {
+    attributes.extend(oninput.map(dioxus_elements::oninput));
     rsx! {
         label { class: "search",
             Icon { name: "search" }
-            input { r#type: "search", autocomplete: "off", oninput, ..attributes }
+            input { r#type: "search", autocomplete: "off", ..attributes }
         }
     }
 }

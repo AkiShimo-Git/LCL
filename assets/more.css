@@ -9,7 +9,7 @@
 .file-download-error { color: #fca9ad; font-size: 12px; }
 
 .more-about-page { display: grid; gap: 24px; }
-.more-about, .more-credit { border-radius: 10px; }
+.more-about, .more-author, .more-credit { border-radius: 10px; }
 .more-about-brand {
   display: flex;
   align-items: center;
@@ -53,6 +53,7 @@
 .more-about-details dd { margin: 5px 0 0; font-size: 14px; font-weight: 650; }
 
 .more-credits-section h2 { margin-bottom: 10px; font-size: 17px; line-height: 22px; }
+.more-author-avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
 .more-credits {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));

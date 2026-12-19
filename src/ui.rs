@@ -17,22 +17,31 @@ use crate::{
     game::{self, DownloadSource, FabricApiChoice},
     instance_presentation,
     loaders::{self, LoaderKind, LoaderVersion},
-    personalization::DEFAULT_THEME,
+    personalization::{BackgroundKind, BackgroundSlot, Backgrounds, DEFAULT_THEME, LauncherTheme},
     resources::{self, Project, ResourceKind},
     splash,
     startup::{self, LauncherPaths},
 };
 
+mod command_bar;
 mod controls;
 mod flat_world_editor;
 mod instance_resources;
 mod instance_settings;
 mod java_picker;
 mod launch_failure;
+mod launcher_update;
+mod linear;
+mod linear_download;
+mod material;
+mod material_download;
 mod mcjre_update;
 mod more;
 mod resource_detail;
 mod running_instances;
+mod winui;
+mod winui_download;
+use command_bar::CommandBar;
 use controls::{
     BackButton, Button, ButtonVariant, ConfirmDialog, DismissLayer, Form, IconButton, Label, NumberField,
     PageHeading, PageTab, PageTabs, Pagination, PickerItem, PickerMenu, PickerTrigger, Progress,
@@ -41,7 +50,8 @@ use controls::{
 use instance_settings::InstanceSettings;
 use java_picker::{JavaDownloadSetting, JavaPicker};
 use launch_failure::LaunchFailureModal;
-use mcjre_update::{McjreUpdateModal, McjreUpdateSetting};
+use launcher_update::{LauncherSettings, LauncherUpdateModal};
+use mcjre_update::McjreUpdateModal;
 use more::More;
 use resource_detail::ResourceDetail;
 use running_instances::{QuickLaunchAction, RunningInstances};
@@ -72,20 +82,21 @@ pub fn Launcher() -> Element {
                 Ok((preferences, animation)) => (Ok(preferences), animation),
                 Err(error) => (Err(format!("{error:#}")), StartupAnimation::Full),
             };
-            let background = preferences
-                .as_ref()
-                .ok()
-                .and_then(|preferences| preferences.background_image.as_deref())
-                .and_then(|name| {
-                    match crate::personalization::load_background(&paths.data, name) {
-                        Ok(background) => Some(background),
+            let mut backgrounds = Backgrounds::default();
+            if let Ok(settings) = &preferences {
+                for slot in [BackgroundSlot::Classic, BackgroundSlot::WinUi] {
+                    let Some(name) = settings.background_name(slot) else {
+                        continue;
+                    };
+                    match crate::personalization::load_background(&paths.data, slot, name) {
+                        Ok(url) => backgrounds.set(slot, Some(url)),
                         Err(error) => {
-                            warning.get_or_insert_with(|| format!("读取背景图片失败：{error:#}"));
-                            None
+                            warning.get_or_insert_with(|| format!("读取背景失败：{error:#}"));
                         }
                     }
-                });
-            Ok::<_, String>((paths, preferences, warning, animation, background))
+                }
+            }
+            Ok::<_, String>((paths, preferences, warning, animation, backgrounds))
         })
         .await
         .map_err(|error| error.to_string())?
@@ -99,11 +110,11 @@ pub fn Launcher() -> Element {
     });
     rsx! {
         match bootstrap {
-            Some(Ok((paths, preferences, warning, _, background))) => rsx! {
-                LauncherApp { paths, preferences, background, warning, loading: splash_visible(), on_ready: move |_| startup_ready.set(true) }
+            Some(Ok((paths, preferences, warning, _, backgrounds))) => rsx! {
+                LauncherApp { paths, preferences, backgrounds, warning, loading: splash_visible(), on_ready: move |_| startup_ready.set(true) }
             },
             Some(Err(error)) => rsx! {
-                main { class: "launcher startup-status", inert: splash_visible().then_some(""),
+                main { class: "launcher startup-status", "data-theme": LauncherTheme::default().value(), inert: splash_visible().then_some(""),
                     section { class: "panel empty",
                         h2 { "无法打开启动器数据目录" }
                         p { "{error}" }
@@ -112,7 +123,7 @@ pub fn Launcher() -> Element {
                 }
             },
             None => rsx! {
-                main { class: "launcher startup-status", inert: splash_visible().then_some(""),
+                main { class: "launcher startup-status", "data-theme": LauncherTheme::default().value(), inert: splash_visible().then_some(""),
                     p { role: "status", "正在准备启动器数据…" }
                 }
             },
@@ -127,13 +138,23 @@ pub fn Launcher() -> Element {
 fn LauncherApp(
     paths: LauncherPaths,
     preferences: Result<Preferences, String>,
-    background: Option<String>,
+    backgrounds: Backgrounds,
     warning: Option<String>,
     loading: bool,
     on_ready: EventHandler<()>,
 ) -> Element {
     use_context_provider(instance_resources::ResourceListingCache::default);
-    let mut app = App::use_state(paths, preferences, background, warning, on_ready);
+    let mut app = App::use_state(paths, preferences, backgrounds, warning, on_ready);
+    let theme = use_memo(move || app.preferences.read().theme);
+    let material_palette = use_memo(move || app.preferences.read().material_palette);
+    let material_mode = use_memo(move || app.preferences.read().material_mode);
+    let winui_mode = use_memo(move || app.preferences.read().winui_mode);
+    let mut pane = use_signal(winui::Pane::default);
+    let launcher_prompt = use_memo(move || {
+        let update = app.launcher_update.read();
+        let mcjre = app.mcjre.read();
+        update.show_prompt() && (update.busy() || (!mcjre.checking && !mcjre.show_prompt))
+    });
     let page = (app.page)();
     let instance_detail = (app.instance_detail)();
     let detail = (app.download_detail)();
@@ -154,13 +175,24 @@ fn LauncherApp(
 
     rsx! {
         main {
-            class: "launcher launcher-layout",
+            class: "launcher launcher-layout desktop",
+            "data-theme": theme().value(),
+            "data-md3-palette": (theme() == LauncherTheme::MaterialDesign).then(|| material_palette().value()),
+            "data-md3-mode": (theme() == LauncherTheme::MaterialDesign).then(|| material_mode().value()),
+            "data-winui-mode": (theme() == LauncherTheme::WinUi).then(|| winui_mode().value()),
             inert: loading.then_some(""),
             onmounted: move |_| async move {
                 let _ = document::eval(include_str!("../assets/tooltips.js")).await;
+                let _ = document::eval(include_str!("../assets/overflow-text.js")).await;
                 let mut shortcuts = document::eval(include_str!("../assets/navigation-shortcuts.js"));
                 while let Ok(action) = shortcuts.recv::<String>().await {
                     match action.as_str() {
+                        "compact" => pane.set(winui::Pane::Compact),
+                        "wide" => pane.set(winui::Pane::Expanded),
+                        "escape" if *pane.peek() == winui::Pane::Overlay => {
+                            pane.set(winui::Pane::Compact);
+                            document::eval("document.getElementById('winui-pane-toggle')?.focus()");
+                        }
                         "back" => { app.go_back(); }
                         "forward" => { app.go_forward(); }
                         "escape" => {
@@ -172,15 +204,25 @@ fn LauncherApp(
                     }
                 }
             },
-            AppearanceStyle { app }
-            BackgroundStyle { app }
-            div { class: "page-shade" }
-            Header { app, page }
+            if theme() == LauncherTheme::Classic {
+                AppearanceStyle { app }
+                BackgroundStyle { app }
+                div { class: "page-shade" }
+            }
+            if theme() == LauncherTheme::WinUi {
+                winui::Shell { app, page, pane }
+            } else if theme() == LauncherTheme::LinearStyle {
+                linear::Shell { app, page }
+            } else if theme() == LauncherTheme::MaterialDesign {
+                material::Shell { app, page }
+            } else {
+                Header { app, page }
+            }
             if page == Page::Home {
-                Home { app }
+                Home { app, theme: theme() }
             } else {
                 div { class: "page-scroll", key: "{surface.as_deref().unwrap_or(page.icon())}",
-                    div { class: "page-body",
+                    div { class: "page-body", class: if page == Page::Download { "download-center" }, "data-page": page.icon(),
                         match page {
                             Page::Library => match instance_detail {
                                 Some(instance_key) => rsx! { InstanceSettings { app, instance_key } },
@@ -204,6 +246,17 @@ fn LauncherApp(
                 NoticeLayer { app }
                 if app.launch_failure.read().is_some() {
                     LaunchFailureModal { app }
+                } else if let Some(source) = (app.converter_request)() {
+                    ConfirmDialog {
+                        id: "converter-dialog", title_id: "converter-title", description_id: "converter-details",
+                        title: "下载视频转码组件？",
+                        description: "此视频需要转换为兼容的 MP4。将从 GitHub 下载并校验 FFmpeg（约 114 MiB），以后可以离线使用。原视频不会被修改。",
+                        confirm_label: "下载并转换",
+                        on_cancel: move |_| app.converter_request.set(None),
+                        on_confirm: move |_| app.install_converter(source.clone()),
+                    }
+                } else if launcher_prompt() {
+                    LauncherUpdateModal { app }
                 } else {
                     McjreUpdateModal { app }
                 }
@@ -258,11 +311,46 @@ fn AppearanceStyle(app: App) -> Element {
 }
 
 #[component]
-fn BackgroundStyle(app: App) -> Element {
-    let background = app.custom_background.read();
+fn BackgroundStyle(mut app: App) -> Element {
+    let backgrounds = app.backgrounds.read();
+    let Some(background) = backgrounds.get(BackgroundSlot::Classic) else {
+        return rsx! {};
+    };
+    let url = &background.url;
+    let name = app
+        .preferences
+        .read()
+        .background_image
+        .clone()
+        .unwrap_or_default();
     rsx! {
-        if let Some(background) = background.as_ref() {
-            style { ".launcher-layout {{ --wallpaper:url('{background}'); }}" }
+        match background.kind {
+            BackgroundKind::Image => rsx! {
+                style { ".launcher-layout[data-theme=classic] {{ --wallpaper:url('{url}'); }}" }
+            },
+            BackgroundKind::Video => rsx! {
+                video { class: "dynamic-background", key: "{name}", aria_hidden: true, tabindex: "-1", inert: "",
+                    muted: true, r#loop: true, playsinline: true, "disablepictureinpicture": "",
+                    src: "{url}",
+                    onmounted: move |_| {
+                        document::eval("const v = document.querySelector('video.dynamic-background');
+                            if (v) { v.muted = true; if (!document.hidden) v.play().catch(() => {}); }");
+                    },
+                    onerror: move |_| {
+                        if app.preferences.peek().background_image.as_ref() == Some(&name) {
+                            app.backgrounds.write().set(BackgroundSlot::Classic, None);
+                            app.notify("无法播放背景视频", "已恢复默认背景。", true);
+                        }
+                    }
+                }
+            },
+            BackgroundKind::Web => rsx! {
+                iframe { class: "dynamic-background", key: "{name}", aria_hidden: true, tabindex: "-1", inert: "",
+                    "sandbox": "allow-scripts", "referrerpolicy": "no-referrer",
+                    allow: "autoplay 'none'; camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'",
+                    src: "{url}"
+                }
+            },
         }
     }
 }
@@ -280,6 +368,11 @@ fn NoticeLayer(app: App) -> Element {
 fn NoticeToast(app: App, notice: Notice) -> Element {
     let notice_id = notice.id;
     let icon = if notice.error { "info" } else { "check" };
+    let duration = if app.preferences.read().theme == LauncherTheme::MaterialDesign {
+        Duration::from_secs(4)
+    } else {
+        Duration::from_secs(5)
+    };
     rsx! {
         aside {
             class: if notice.error { "toast error" } else { "toast" },
@@ -291,21 +384,19 @@ fn NoticeToast(app: App, notice: Notice) -> Element {
             }
             IconButton { icon: "close", label: "关闭消息", tooltip: false,
                 onclick: move |_| app.dismiss_notice(notice_id) }
-            NoticeCountdown { on_expire: move |_| app.dismiss_notice(notice_id) }
+            NoticeCountdown { duration, on_expire: move |_| app.dismiss_notice(notice_id) }
         }
     }
 }
 
 #[component]
-fn NoticeCountdown(on_expire: EventHandler<()>) -> Element {
-    const DURATION: Duration = Duration::from_secs(5);
-
+fn NoticeCountdown(duration: Duration, on_expire: EventHandler<()>) -> Element {
     use_future(move || async move {
-        sleep(DURATION).await;
+        sleep(duration).await;
         on_expire.call(());
     });
 
-    let duration_ms = DURATION.as_millis();
+    let duration_ms = duration.as_millis();
     rsx! {
         div { class: "toast-countdown", style: "--toast-duration: {duration_ms}ms", aria_hidden: true }
     }
@@ -455,7 +546,7 @@ fn NavButton(app: App, item: Page, active: bool, on_hover: EventHandler<()>) -> 
 }
 
 #[component]
-fn Home(app: App) -> Element {
+fn Home(app: App, theme: LauncherTheme) -> Element {
     let latest_session = use_memo(move || {
         use crate::app::InstanceSessionState;
 
@@ -469,6 +560,7 @@ fn Home(app: App) -> Element {
     let latest_session = latest_session();
     let selected = app.quick_play();
     let source = app.preferences.read().library_source.clone();
+    let picker_source = source.clone();
     let versions = source
         .as_ref()
         .map(|source| app.library_instances(source))
@@ -478,6 +570,7 @@ fn Home(app: App) -> Element {
         .filter(|(key, _)| source.as_ref() == Some(&key.source))
         .filter(|(key, _)| versions.iter().any(|instance| instance.id == key.id))
         .map(|(key, _)| key.id.as_str());
+    let latest_session = latest_session.filter(|_| theme != LauncherTheme::LinearStyle);
     let display_key = latest_session
         .as_ref()
         .map(|(key, _)| key)
@@ -495,20 +588,39 @@ fn Home(app: App) -> Element {
     };
     rsx! {
         div { class: "home-launch-area",
+            if theme == LauncherTheme::WinUi {
+                PageHeading { title: "快速启动" }
+            } else if theme == LauncherTheme::LinearStyle {
+                h1 { class: "linear-home-title", "快速启动" }
+            } else if theme == LauncherTheme::MaterialDesign {
+                h1 { class: "material-home-title", "快速启动" }
+            }
             RunningInstances { app }
             section { class: "launch-dock", aria_label: "快速启动",
                 div { class: "launch-info",
-                    InstanceIcon { app, class: "launch-icon", instance_key: display_key.cloned(), loader: display_loader }
+                    if theme == LauncherTheme::WinUi {
+                        winui::LaunchBackground { app }
+                    }
+                    if theme == LauncherTheme::LinearStyle {
+                        Icon { name: "cube" }
+                    } else {
+                        InstanceIcon { app, class: "launch-icon", instance_key: display_key.cloned(), loader: display_loader }
+                    }
                     div { class: "launch-copy",
-                        h1 { "Minecraft" }
+                        if theme != LauncherTheme::Classic { h2 { "Minecraft" } }
+                        else { h1 { "Minecraft" } }
                         p { "data-tooltip": "{edition}", "{edition}" }
                     }
                 }
                 div { class: "launch-actions",
+                    if theme == LauncherTheme::WinUi {
+                        Label { r#for: "quick-version", "游戏版本" }
+                    }
                     Select { class: "home-version-picker", "aria-label": "选择快速启动版本",
+                        id: "quick-version",
                         disabled: versions.is_empty(),
                         onchange: move |event: FormEvent| {
-                            let Some(source) = source.clone() else { return; };
+                            let Some(source) = picker_source.clone() else { return; };
                             let id = event.value();
                             if !id.is_empty() && app.preferences.peek().library_source.as_ref() == Some(&source) {
                                 app.select(InstanceKey { source, id });
@@ -526,6 +638,63 @@ fn Home(app: App) -> Element {
                         }
                     }
                     QuickLaunchAction { app, selected: selected.as_ref().map(|(key, _)| key.clone()) }
+                }
+            }
+            if theme == LauncherTheme::LinearStyle {
+                {linear::instances(app, source.as_ref(), &versions, current_version)}
+            }
+            if theme != LauncherTheme::Classic {
+                LaunchOverview { app, instance: selected.map(|(key, _)| key) }
+            }
+        }
+    }
+}
+
+#[component]
+fn LaunchOverview(app: App, instance: Option<InstanceKey>) -> Element {
+    use crate::app::InstanceMemory;
+
+    let settings = app.preferences.read();
+    let overrides = instance.as_ref().map(|key| settings.instance_preferences(key)).unwrap_or_default();
+    let directory = instance.as_ref().map(|key| &key.source).or(settings.library_source.as_ref());
+    let source = directory.map_or("未选择目录", |source| settings.library_source_name(source));
+    let path = directory.and_then(|source| app.library_path(source));
+    let account = app.active_account().map_or_else(|| "无可用账号".to_owned(), |entry| {
+        format!("{} · {}", entry.name, entry.id.label())
+    });
+    let java = overrides.java.as_deref().unwrap_or(&settings.java_path);
+    let java = if java.is_empty() { "自动选择" } else { java };
+    let memory = match overrides.memory {
+        InstanceMemory::Manual(mb) => format!("{} MB", mb.clamp(1024, 32768)),
+        InstanceMemory::Inherit if !settings.automatic_memory => format!("{} MB", settings.memory_mb),
+        _ => "自动分配".to_owned(),
+    };
+    rsx! {
+        section { class: "launch-overview", aria_label: "启动配置",
+            h2 { "启动配置" }
+            for (glyph, label, value, page) in [
+                ("user", "游戏账号", account.as_str(), Page::Accounts),
+                ("folder", "游戏目录", source, Page::Library),
+                ("monitor", "Java", java, Page::Settings),
+                ("server", "内存分配", memory.as_str(), Page::Settings),
+            ] {
+                {
+                    let target = instance.clone();
+                    let tooltip = match page {
+                        Page::Library => path.as_ref().map(|p| p.display().to_string()),
+                        Page::Settings if glyph == "monitor" => Some(value.to_owned()),
+                        _ => None,
+                    };
+                    rsx! {
+                        Button { key: "{glyph}", variant: ButtonVariant::Plain, class: "overview-row",
+                            "data-tooltip": tooltip,
+                            onclick: move |_| match (&target, page) {
+                                (Some(key), Page::Settings) => app.show_instance(key.clone()),
+                                _ => app.navigate(page),
+                            },
+                            Icon { name: glyph } "{label}" span { "{value}" } Icon { name: "chevron-right" }
+                        }
+                    }
                 }
             }
         }
@@ -840,7 +1009,7 @@ fn Instance(
         .instance_session_state(&instance_key)
         .map_or("启动", |state| state.button());
     rsx! {
-        article { class: "row instance-row",
+        article { class: "row instance-row", "data-active": active,
             InstanceIcon { app, instance_key: instance_key.clone(), loader: instance.loader }
             div { class: "row-text",
                 h2 { title: "{title}", "{title}" }
@@ -863,7 +1032,7 @@ fn Instance(
                 "实例设置"
             }
             if cfg!(windows) {
-                Button { disabled: removal_blocked,
+                Button { class: "remove-instance", disabled: removal_blocked,
                     onclick: move |_| on_remove.call((removal_key.clone(), removal_name.clone())),
                     Icon { name: "trash" } "移除"
                 }
@@ -1540,6 +1709,12 @@ fn DownloadDetail(app: App, version: game::Version) -> Element {
 
 #[component]
 fn DownloadHeading(app: App) -> Element {
+    match app.preferences.read().theme {
+        LauncherTheme::LinearStyle => return rsx! { linear_download::Heading { app } },
+        LauncherTheme::WinUi => return rsx! { winui_download::Heading { app } },
+        LauncherTheme::MaterialDesign => return rsx! { material_download::Heading { app } },
+        LauncherTheme::Classic => {}
+    }
     let active = (app.resource_kind)();
     let subtitle = if active == ResourceKind::Game {
         "从 Mojang 下载 Minecraft Java Edition 和兼容的模组加载器。"
@@ -1886,23 +2061,33 @@ fn ResourceByline(author: Option<String>) -> Element {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum SettingsTab {
+    Preferences,
+    Personalization,
+    Launcher,
+}
+
 #[component]
 fn Settings(app: App) -> Element {
-    let mut personalization = use_signal(|| false);
-    let showing_personalization = personalization();
+    let mut tab = use_signal(|| SettingsTab::Preferences);
     rsx! {
         PageHeading { title: "设置", class: "page-heading-with-tabs",
             PageTabs { label: "设置分页",
-                for (personal, label) in [(false, "首选项"), (true, "个性化")] {
-                    PageTab { key: "{label}", label, selected: showing_personalization == personal,
-                        onclick: move |_| personalization.set(personal) }
+                for (page, label) in [
+                    (SettingsTab::Preferences, "首选项"),
+                    (SettingsTab::Personalization, "个性化"),
+                    (SettingsTab::Launcher, "启动器设置"),
+                ] {
+                    PageTab { key: "{label}", label, selected: tab() == page,
+                        onclick: move |_| tab.set(page) }
                 }
             }
         }
-        if showing_personalization {
-            PersonalizationSettings { app }
-        } else {
-            PreferenceSettings { app }
+        match tab() {
+            SettingsTab::Preferences => rsx! { PreferenceSettings { app } },
+            SettingsTab::Personalization => rsx! { PersonalizationSettings { app } },
+            SettingsTab::Launcher => rsx! { LauncherSettings { app } },
         }
     }
 }
@@ -1949,7 +2134,6 @@ fn PreferenceSettings(app: App) -> Element {
                 }
             }
             JavaDownloadSetting { app }
-            McjreUpdateSetting { app }
             div { class: "settings-row",
                 div { class: "setting-copy",
                     Label { r#for: "vanilla-optimized-launch", "原版优化启动" }
@@ -2054,76 +2238,36 @@ fn parse_memory_limit(value: &str) -> Option<u32> {
 
 #[component]
 fn PersonalizationSettings(app: App) -> Element {
-    const COLORS: [(&str, &str); 4] = [
-        (DEFAULT_THEME, "默认橙色"),
-        ("#7ddbb1", "青绿色"),
-        ("#8dc8ff", "浅蓝色"),
-        ("#eaa2cc", "浅粉色"),
-    ];
-    let (selected, saved_image, startup_animation) = {
-        let preferences = app.preferences.read();
-        (
-            preferences.theme_color.clone(),
-            preferences.background_image.is_some(),
-            preferences.startup_animation,
-        )
-    };
-    let color = selected.as_deref().unwrap_or(DEFAULT_THEME);
-    let has_background = app.custom_background.read().is_some();
-    let background_busy = (app.custom_background_busy)();
-    let window = use_window();
+    let preferences = app.preferences.read();
+    let theme = preferences.theme;
+    let startup_animation = preferences.startup_animation;
     rsx! {
         section { class: "panel personalization-settings", aria_label: "个性化",
             div { class: "settings-row",
-                div { class: "setting-copy",
-                    h2 { "主题色" }
-                }
-                div { class: "personalization-controls",
-                    for (swatch, name) in COLORS {
-                        Button { key: "{swatch}", r#type: "button", variant: ButtonVariant::Icon, class: "theme-swatch",
-                            style: "--swatch: {swatch}", "aria-label": name, "data-tooltip": name,
-                            "aria-pressed": color.eq_ignore_ascii_case(swatch),
-                            onclick: move |_| app.set_theme_color((swatch != DEFAULT_THEME).then(|| swatch.to_owned())),
+                div { class: "setting-copy", h2 { id: "launcher-theme-title", "界面主题" } }
+                SegmentedControl { class: "theme-modes", aria_labelledby: "launcher-theme-title",
+                    for (mode, label) in LauncherTheme::ALL {
+                        SegmentOption { key: "{mode.value()}", label, name: "launcher-theme", value: mode.value(),
+                            checked: theme == mode,
+                            onchange: move |_| {
+                                let mut settings = app.preferences.peek().clone();
+                                if settings.theme != mode {
+                                    settings.theme = mode;
+                                    app.save(settings, false);
+                                }
+                            },
                         }
-                    }
-                    TextInput { class: "theme-custom-color", r#type: "color", value: "{color}",
-                        "aria-label": "自定义主题色", "data-tooltip": "自定义主题色",
-                        onchange: move |event: FormEvent| {
-                            let color = event.value();
-                            app.set_theme_color((!color.eq_ignore_ascii_case(DEFAULT_THEME)).then_some(color));
-                        },
                     }
                 }
             }
-            div { class: "settings-row",
-                div { class: "setting-copy",
-                    h2 { "背景图片" }
-                    p { role: "status",
-                        if background_busy { "正在读取图片…" }
-                        else if has_background { "自定义背景" }
-                        else { "默认背景" }
-                    }
-                }
-                div { class: "personalization-controls",
-                    Button { r#type: "button", disabled: background_busy || !saved_image,
-                        onclick: move |_| app.set_custom_background(None), "移除背景" }
-                    Button { r#type: "button", disabled: background_busy,
-                        onclick: move |_| {
-                            let window = window.clone();
-                            async move {
-                                let selected = rfd::AsyncFileDialog::new()
-                                    .set_title("选择背景图片")
-                                    .set_parent(&window.window)
-                                    .add_filter("图片", &["png", "jpg", "jpeg", "webp"])
-                                    .pick_file().await;
-                                if let Some(file) = selected {
-                                    app.set_custom_background(Some(file.path().to_owned()));
-                                }
-                            }
-                        },
-                        Icon { name: "folder" } "选择图片"
-                    }
-                }
+            if theme == LauncherTheme::Classic {
+                ClassicAppearance { app }
+                BackgroundSetting { app, slot: BackgroundSlot::Classic }
+            } else if theme == LauncherTheme::WinUi {
+                winui::ColorMode { app }
+                BackgroundSetting { app, slot: BackgroundSlot::WinUi }
+            } else if theme == LauncherTheme::MaterialDesign {
+                material::PaletteSetting { app }
             }
             div { class: "settings-row",
                 div { class: "setting-copy",
@@ -2142,6 +2286,98 @@ fn PersonalizationSettings(app: App) -> Element {
                                 }
                             },
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ClassicAppearance(app: App) -> Element {
+    const COLORS: [(&str, &str); 4] = [
+        (DEFAULT_THEME, "默认橙色"),
+        ("#7ddbb1", "青绿色"),
+        ("#8dc8ff", "浅蓝色"),
+        ("#eaa2cc", "浅粉色"),
+    ];
+    let preferences = app.preferences.read();
+    let color = preferences.theme_color.as_deref().unwrap_or(DEFAULT_THEME);
+    rsx! {
+        div { class: "settings-row",
+            div { class: "setting-copy",
+                h2 { "主题色" }
+            }
+            div { class: "personalization-controls",
+                for (swatch, name) in COLORS {
+                    Button { key: "{swatch}", r#type: "button", variant: ButtonVariant::Icon, class: "theme-swatch",
+                        style: "--swatch: {swatch}", "aria-label": name, "data-tooltip": name,
+                        "aria-pressed": color.eq_ignore_ascii_case(swatch),
+                        onclick: move |_| app.set_theme_color((swatch != DEFAULT_THEME).then(|| swatch.to_owned())),
+                    }
+                }
+                TextInput { class: "theme-custom-color", r#type: "color", value: "{color}",
+                    "aria-label": "自定义主题色", "data-tooltip": "自定义主题色",
+                    onchange: move |event: FormEvent| {
+                        let color = event.value();
+                        app.set_theme_color((!color.eq_ignore_ascii_case(DEFAULT_THEME)).then_some(color));
+                    },
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn BackgroundSetting(app: App, slot: BackgroundSlot) -> Element {
+    use BackgroundKind::*;
+    let saved = app.preferences.read().background_name(slot).is_some();
+    let current = app.backgrounds.read().get(slot).map(|b| b.kind);
+    let status = (app.background_status)();
+    let description = status.unwrap_or(match current {
+        Some(Image) => "自定义背景图片",
+        Some(Video) => "动态视频背景",
+        Some(Web) => "动态网页背景",
+        None if slot == BackgroundSlot::WinUi => "星夜动态背景",
+        None => "默认背景",
+    });
+    let window = use_window();
+    rsx! {
+        div { class: "settings-row background-setting",
+            div { class: "setting-copy",
+                h2 { id: "background-image-title", if slot == BackgroundSlot::Classic { "背景" } else { "背景图片" } }
+                p { role: "status", "{description}" }
+            }
+            div { class: "personalization-controls",
+                Button { r#type: "button", disabled: status.is_some() || !saved,
+                    onclick: move |_| app.set_custom_background(slot, None), "移除背景" }
+                for (kind, label, icon, hint) in [
+                    (Image, "图片", "folder", "PNG、JPEG 或 WebP，最大 12 MiB"),
+                    (Video, "视频", "play", "MP4 或 AVI，最大 256 MiB"),
+                    (Web, "网页", "monitor", "本地自包含 HTML 或 HTM，UTF-8，最大 1 MiB"),
+                ] {
+                    if slot == BackgroundSlot::Classic || kind == Image {
+                      {
+                        let window = window.clone();
+                        rsx! {
+                            Button { r#type: "button", disabled: status.is_some(), "data-tooltip": hint,
+                                onclick: move |_| {
+                                    let window = window.clone();
+                                    async move {
+                                        let selected = rfd::AsyncFileDialog::new()
+                                            .set_title(format!("选择背景{label}"))
+                                            .set_parent(&window.window)
+                                            .add_filter(label, kind.extensions())
+                                            .pick_file().await;
+                                        if let Some(file) = selected {
+                                            app.set_custom_background(slot, Some((kind, file.path().to_owned())));
+                                        }
+                                    }
+                                },
+                                Icon { name: icon } "选择{label}"
+                            }
+                        }
+                      }
                     }
                 }
             }
@@ -2320,6 +2556,8 @@ fn Icon(name: &'static str) -> Element {
         "pause" => "M7 5v14M17 5v14",
         "stop" => "M5 5h14v14H5z",
         "search" => "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M15 15l5 5",
+        "sun" => "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42",
+        "moon" => "M20.9 13a9 9 0 0 1-9.9-9.9A9 9 0 1 0 20.9 13Z",
         "refresh" => "M20 10a8 8 0 1 0-1.6 7.5 M20 4v6h-6",
         "folder" => "M3 6h6l2 2h9a1 1 0 0 1 1 1v10H3z",
         "edit" => "m4 16-1 5 5-1L21 7l-4-4z M14 6l4 4",

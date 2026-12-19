@@ -24,7 +24,8 @@ use crate::{
     java_discovery::{self, JavaInstallation},
     launch_diagnostics::{self, Diagnosis, Recovery},
     loaders::{self, LoaderKind},
-    mod_repair, personalization,
+    mod_repair,
+    personalization::{self, Background, BackgroundKind, BackgroundSlot, Backgrounds, ffmpeg},
     resources::{self, Project, Release, ResourceFile, ResourceKind},
     startup::{self, LauncherPaths},
 };
@@ -32,6 +33,9 @@ use crate::{
 #[path = "app_mcjre.rs"]
 mod mcjre_updates;
 use mcjre_updates::McjreState;
+#[path = "app_launcher_update.rs"]
+mod launcher_updates;
+pub(crate) use launcher_updates::LauncherUpdate;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -97,6 +101,9 @@ pub struct Preferences {
     pub memory_mb: u32,
     pub automatic_memory: bool,
     pub vanilla_optimized_launch: bool,
+    pub mcjre_beta: bool,
+    pub launcher_auto_update: bool,
+    pub launcher_snapshots: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     seen_mcjre_releases: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -106,10 +113,16 @@ pub struct Preferences {
     pub file_download_directory: Option<PathBuf>,
     #[serde(deserialize_with = "StartupAnimation::deserialize_preference")]
     pub startup_animation: StartupAnimation,
+    pub theme: personalization::LauncherTheme,
+    pub material_palette: personalization::MaterialPalette,
+    pub material_mode: personalization::MaterialMode,
+    pub winui_mode: personalization::WinUiMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub winui_background_image: Option<String>,
     offline_accounts: Vec<String>,
     selected_account: Option<AccountId>,
 }
@@ -328,13 +341,21 @@ impl Default for Preferences {
             memory_mb: 4096,
             automatic_memory: false,
             vanilla_optimized_launch: false,
+            mcjre_beta: false,
+            launcher_auto_update: true,
+            launcher_snapshots: false,
             seen_mcjre_releases: Vec::new(),
             instance_preferences: Vec::new(),
             download_source: DownloadSource::default(),
             file_download_directory: None,
             startup_animation: StartupAnimation::default(),
+            theme: personalization::LauncherTheme::default(),
+            material_palette: personalization::MaterialPalette::default(),
+            material_mode: personalization::MaterialMode::default(),
+            winui_mode: personalization::WinUiMode::default(),
             theme_color: None,
             background_image: None,
+            winui_background_image: None,
             offline_accounts: Vec::new(),
             selected_account: None,
         }
@@ -342,6 +363,29 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub(crate) fn background_name(&self, slot: BackgroundSlot) -> Option<&str> {
+        match slot {
+            BackgroundSlot::Classic => self.background_image.as_deref(),
+            BackgroundSlot::WinUi => self.winui_background_image.as_deref(),
+        }
+    }
+
+    // Both slots may reference the same content-addressed file in appearance/.
+    pub(crate) fn replace_background(
+        &mut self,
+        slot: BackgroundSlot,
+        name: Option<String>,
+    ) -> Option<String> {
+        let target = match slot {
+            BackgroundSlot::Classic => &mut self.background_image,
+            BackgroundSlot::WinUi => &mut self.winui_background_image,
+        };
+        std::mem::replace(target, name).filter(|previous| {
+            self.background_image.as_ref() != Some(previous)
+                && self.winui_background_image.as_ref() != Some(previous)
+        })
+    }
+
     pub fn library_source_name(&self, source: &LibrarySource) -> &str {
         self.custom_library_source_name(source)
             .unwrap_or_else(|| source.label())
@@ -565,6 +609,7 @@ impl Preferences {
             memory_mb: self.memory_mb,
             download_source: self.download_source,
             vanilla_optimized_launch: self.vanilla_optimized_launch,
+            mcjre_beta: self.mcjre_beta,
         }
     }
 }
@@ -797,10 +842,12 @@ pub struct App {
     pub(crate) shader_page: Signal<Option<InstanceShaderPage>>,
     navigation_history: Signal<NavigationHistory>,
     pub preferences: Signal<Preferences>,
-    pub custom_background: Signal<Option<String>>,
-    pub custom_background_busy: Signal<bool>,
+    pub backgrounds: Signal<Backgrounds>,
+    pub background_status: Signal<Option<&'static str>>,
+    pub converter_request: Signal<Option<PathBuf>>,
     pub java_scan: Signal<JavaScan>,
     pub(crate) mcjre: Signal<McjreState>,
+    pub(crate) launcher_update: Signal<LauncherUpdate>,
     imported_java: Signal<Vec<PathBuf>>,
     local_resource_writes: Signal<Vec<PathBuf>>,
     installed: Signal<Vec<String>>,
@@ -843,7 +890,7 @@ impl App {
     pub fn use_state(
         paths: LauncherPaths,
         preferences_result: Result<Preferences, String>,
-        background: Option<String>,
+        backgrounds: Backgrounds,
         startup_warning: Option<String>,
         startup_ready: EventHandler<()>,
     ) -> Self {
@@ -876,10 +923,12 @@ impl App {
             shader_page: use_signal(|| None),
             navigation_history: use_signal(NavigationHistory::default),
             preferences: use_signal(|| preferences_result.clone().unwrap_or_default()),
-            custom_background: use_signal(move || background),
-            custom_background_busy: use_signal(|| false),
+            backgrounds: use_signal(move || backgrounds),
+            background_status: use_signal(|| None),
+            converter_request: use_signal(|| None),
             java_scan: use_signal(JavaScan::default),
             mcjre: use_signal(McjreState::default),
+            launcher_update: use_signal(LauncherUpdate::default),
             imported_java: use_signal(Vec::new),
             local_resource_writes: use_signal(Vec::new),
             installed,
@@ -938,6 +987,9 @@ impl App {
         use_effect(move || {
             app.preload_catalogs();
             app.check_mcjre_updates(false);
+            if app.preferences.peek().launcher_auto_update {
+                app.check_launcher_updates();
+            }
             startup_ready.call(());
         });
         app
@@ -1095,6 +1147,14 @@ impl App {
             }
             _ => next.page = Page::Home,
         });
+    }
+
+    pub fn can_go_back(self) -> bool {
+        !self.navigation_history.read().back.is_empty()
+    }
+
+    pub fn can_go_forward(self) -> bool {
+        !self.navigation_history.read().forward.is_empty()
     }
 
     pub fn go_back(mut self) -> bool {
@@ -2425,49 +2485,97 @@ impl App {
         }
     }
 
-    pub fn set_custom_background(mut self, source: Option<PathBuf>) {
-        if *self.custom_background_busy.peek() {
+    pub fn install_converter(mut self, source: PathBuf) {
+        self.converter_request.set(None);
+        let data = self.paths.peek().data.clone();
+        self.background_status.set(Some("正在下载并校验转码组件…"));
+        spawn_forever(async move {
+            let result = ffmpeg::download(&data).await;
+            self.background_status.set(None);
+            match result {
+                Ok(()) => self.set_custom_background(
+                    BackgroundSlot::Classic,
+                    Some((BackgroundKind::Video, source)),
+                ),
+                Err(error) => self.notify("下载转码组件失败", format!("{error:#}"), true),
+            }
+        });
+    }
+
+    pub fn set_custom_background(
+        mut self,
+        slot: BackgroundSlot,
+        source: Option<(BackgroundKind, PathBuf)>,
+    ) {
+        if self.background_status.peek().is_some() || self.converter_request.peek().is_some() {
             return;
         }
         let data = self.paths.peek().data.clone();
-        self.custom_background_busy.set(true);
+        self.background_status.set(Some(match source.as_ref().map(|s| s.0) {
+            Some(BackgroundKind::Image) => "正在读取图片…",
+            Some(BackgroundKind::Video) => "正在处理视频…",
+            Some(BackgroundKind::Web) => "正在读取网页…",
+            None => "正在移除背景…",
+        }));
         spawn_forever(async move {
-            let prepare = match source {
-                Some(source) => {
+            let prepare = match source.clone() {
+                Some((kind, source)) => {
                     let data = data.clone();
                     tokio::task::spawn_blocking(move || {
-                        personalization::import_background(&data, &source)
+                        personalization::import_background(&data, slot, kind, &source)
                     })
                     .await
-                    .context("读取背景图片的任务中断")
+                    .context("导入背景的任务中断")
                     .and_then(|result| result.map(Some))
                 }
                 None => Ok(None),
             };
             match prepare {
-                Ok(background) => {
-                    let (name, url) = background
-                        .map(|(name, url)| (Some(name), Some(url)))
-                        .unwrap_or_default();
-                    let mut preferences = self.preferences.peek().clone();
-                    let previous = preferences.background_image.clone();
-                    preferences.background_image = name.clone();
-                    if self.save(preferences, false) {
-                        self.custom_background.set(url);
-                        if let Some(previous) =
-                            previous.filter(|previous| Some(previous) != name.as_ref())
-                        {
-                            let _ = tokio::task::spawn_blocking(move || {
-                                personalization::remove_background(&data, &previous)
-                            })
-                            .await;
-                        }
+                Ok(background) => self.apply_background(slot, background).await,
+                Err(error) if error.is::<ffmpeg::DownloadRequired>() => {
+                    if let Some((BackgroundKind::Video, source)) = source {
+                        self.converter_request.set(Some(source));
                     }
                 }
-                Err(error) => self.notify("更改背景图片失败", format!("{error:#}"), true),
+                Err(error) => self.notify("更改背景失败", format!("{error:#}"), true),
             }
-            self.custom_background_busy.set(false);
+            self.background_status.set(None);
         });
+    }
+
+    async fn apply_background(
+        mut self,
+        slot: BackgroundSlot,
+        background: Option<(String, Background)>,
+    ) {
+        let (name, media) = background.unzip();
+        // Check the first decoded frame before retiring a user's working background.
+        let playable = if let Some(video) = media.as_ref().filter(|b| b.kind == BackgroundKind::Video)
+        {
+            let check = document::eval(include_str!("../assets/check-video.js"));
+            check.send(&video.url.as_ref()).is_ok() && check.join::<bool>().await.unwrap_or(false)
+        } else {
+            true
+        };
+        let mut preferences = self.preferences.peek().clone();
+        let previous = preferences.replace_background(slot, name.clone());
+        let unused = if playable && self.save(preferences, false) {
+            self.backgrounds.write().set(slot, media);
+            previous
+        } else {
+            if !playable {
+                self.notify("无法播放视频", "未能解码视频，已保留原背景。", true);
+            }
+            let current = self.preferences.peek();
+            name.filter(|n| {
+                current.background_image.as_ref() != Some(n)
+                    && current.winui_background_image.as_ref() != Some(n)
+            })
+        };
+        if let Some(unused) = unused {
+            let data = self.paths.peek().data.clone();
+            let _ = tokio::task::spawn_blocking(move || personalization::remove_background(&data, &unused)).await;
+        }
     }
 
     pub fn install(

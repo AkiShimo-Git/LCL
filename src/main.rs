@@ -2,6 +2,8 @@
 
 mod app;
 mod auth;
+#[cfg(windows)]
+mod authenticode;
 mod datapacks;
 mod forge_loaders;
 mod game;
@@ -17,6 +19,7 @@ mod instance_world;
 mod java_discovery;
 mod launch_diagnostics;
 mod launch_logs;
+mod launcher_update;
 mod light_loaders;
 mod loaders;
 mod memory;
@@ -35,6 +38,9 @@ mod startup;
 mod ui;
 #[cfg(windows)]
 mod webview_runtime;
+
+pub(crate) const LAUNCHER_VERSION: &str = env!("LCL_VERSION_ID");
+pub(crate) const LAUNCHER_USER_AGENT: &str = concat!("LightCraftLauncher/", env!("LCL_VERSION_ID"));
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dioxus::{
@@ -59,7 +65,9 @@ const WINDOW_ICON_RESOURCE: u16 = 2;
 
 fn main() {
     #[cfg(windows)]
-    let _instance = match single_instance::LauncherInstance::claim() {
+    let restart = launcher_update::restart_token();
+    #[cfg(windows)]
+    let _instance = match single_instance::LauncherInstance::claim(restart.is_some()) {
         Ok(Some(instance)) => instance,
         Ok(None) => return,
         Err(error) => {
@@ -74,9 +82,25 @@ fn main() {
             return;
         }
     };
+    #[cfg(windows)]
+    {
+        if let Some(token) = restart {
+            launcher_update::finish_restart(&paths.cache, token);
+        }
+        launcher_update::cleanup_stale_previous(&paths.cache);
+    }
     let wallpaper = STANDARD.encode(include_bytes!("../assets/lighthouse.webp"));
+    let app_icon = STANDARD.encode(include_bytes!("../assets/lcl-logo-main.ico"));
     let css = include_str!("../assets/launcher.css");
     let instance_resources_css = include_str!("../assets/instance-resources.css");
+    let linear_css = include_str!("../assets/linear.css");
+    let winui_css = include_str!("../assets/winui.css");
+    let material_css = include_str!("../assets/material.css");
+    let material_download_css = include_str!("../assets/material-download.css");
+    let download_css = concat!(
+        include_str!("../assets/linear-download.css"),
+        include_str!("../assets/winui-download.css"),
+    );
     let select_opening = include_str!("../assets/select-opening.js");
     let mut version_icons = String::new();
     for (category, bytes) in [
@@ -105,7 +129,7 @@ fn main() {
         );
     }
     let head = format!(
-        r#"<meta name="color-scheme" content="dark"><style>:root{{--wallpaper:url('data:image/webp;base64,{wallpaper}');{version_icons}}}{css}{instance_resources_css}</style><script>{select_opening}</script>"#
+        r#"<meta name="color-scheme" content="dark"><style>:root{{--app-icon:url('data:image/x-icon;base64,{app_icon}');{version_icons}}}:where(.launcher[data-theme="classic"]){{--wallpaper:url('data:image/webp;base64,{wallpaper}')}}{css}{instance_resources_css}{linear_css}{winui_css}{download_css}{material_css}{material_download_css}</style><script>{select_opening}</script>"#
     );
     let window = WindowBuilder::new()
         .with_title("Light Craft Launcher")
@@ -125,13 +149,15 @@ fn main() {
         .with_window(window)
         .with_menu(None)
         .with_data_directory(paths.cache.join("WebView2"))
-        .with_background_color((3, 5, 9, 255))
+        .with_background_color((10, 10, 11, 255))
         .with_custom_head(head);
+    let config = personalization::media::configure(config, paths.data);
     #[cfg(windows)]
     let config = config
-        // Supplying browser arguments replaces Wry's defaults.
+        // This replaces Wry's defaults, so keep the argument list minimal.
+        // Autoplay is needed only for local muted background videos.
         .with_windows_browser_args(concat!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection ",
+            "--disable-features=msWebOOUI,msPdfOOUI ",
             "--autoplay-policy=no-user-gesture-required ",
             "--enable-features=OverlayScrollbar",
         ))

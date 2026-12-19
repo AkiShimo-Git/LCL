@@ -1,0 +1,258 @@
+/* Size the storefront against the space left by NavigationView, not the window. */
+.launcher[data-theme="winui"] .page-body.download-center {
+  container: download / inline-size;
+  &:has(> .catalog) {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr);
+    gap: 16px 2%;
+  }
+  & .winui-download-heading { grid-column: 1 / -1; margin: 0; }
+  & .winui-download-nav {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+    width: clamp(144px, 18cqi, 184px);
+    min-height: 0;
+    overflow: auto;
+  }
+  & .winui-download-nav .page-tab-highlight { display: none; }
+  & .winui-download-nav [role="group"] { display: grid; gap: 3px; }
+  & .winui-download-nav [role="group"] + [role="group"] { border-top: 1px solid var(--border); padding-top: 10px; }
+  & .winui-download-nav h2 { padding: 6px 12px; color: var(--muted); font-size: 13px; }
+  & .winui-download-nav .page-tab {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 38px;
+    padding: 6px 12px;
+    border-radius: 4px;
+    color: var(--text);
+    outline-offset: -2px;
+    transition: background-color var(--motion);
+  }
+  /* Keep the button's text equal to the category label. */
+  & .winui-download-nav .winui-symbol::before { content: attr(data-glyph); }
+  & .winui-download-nav .page-tab:hover { background: var(--subtle); }
+  & .winui-download-nav .page-tab:active { background: var(--pressed); }
+  & .winui-download-nav .page-tab[aria-pressed="true"] {
+    color: var(--theme-foreground);
+    background: var(--accent);
+    outline-color: var(--theme-foreground);
+  }
+  & .winui-download-nav .page-tab[aria-pressed="true"]:hover { background: var(--theme-hover); }
+
+  /* Only the results scroll. Keep the search form and the refresh action together. */
+  & > .catalog {
+    container: catalog / inline-size;
+    min-height: 0;
+    gap: 12px;
+    overflow: visible;
+    background: none;
+    border: 0;
+    border-radius: 0;
+  }
+  & .catalog-toolbar { min-height: 32px; padding: 0; border: 0; }
+  & .catalog-title { gap: 8px; white-space: nowrap; }
+  & .catalog-title .icon { display: none; }
+  & .catalog-title h2 { font-size: 18px; line-height: 24px; }
+  & .catalog-result-count { font-size: 13px; }
+  & .version-type { width: 108px; }
+  & .catalog-toolbar .search { width: clamp(150px, 28cqi, 264px); min-width: 0; }
+  & .resource-form { flex-wrap: nowrap; min-width: 0; }
+  & .resource-form .button { flex: none; }
+  & .catalog > .catalog-message {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: clamp(20px, 8vh, 72px) 16px 16px;
+    font-size: 14px;
+  }
+  & .catalog-message small { font-size: 13px; }
+  & .resource-refresh-status { max-height: 25%; overflow: auto; border: 0; padding: 0; }
+  & :is(.catalog-message, .resource-version-status)[role="alert"] p,
+  & :is(.detail-note, .resource-install-help)[role="alert"] { color: var(--error); }
+
+  & .version-list {
+    --item-width: 188px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--item-width)), 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 10px;
+    flex: 1;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    margin-right: 0;
+    padding: 0 4px 4px 0;
+  }
+  & .catalog-open-row {
+    min-width: 0;
+    min-height: 80px;
+    padding: 14px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px var(--border);
+    transition: background-color var(--motion), border-color var(--motion);
+  }
+  & .catalog-open-row:is(:hover, :focus-visible) { background: var(--card); border-color: var(--strong-border); }
+  & .catalog-open-row:active { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  & .version-category-icon { width: 40px; height: 40px; }
+  & .version-row strong { font-size: 16px; overflow-wrap: anywhere; }
+  & .version-row time { font-variant-numeric: tabular-nums; }
+
+  /* Use the original button as a single focus target for the entire project. */
+  & .resource-list { --item-width: 280px; }
+  & .resource-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto;
+    gap: 10px 12px;
+  }
+  & .resource-row .resource-icon { width: 48px; height: 48px; border-radius: 8px; }
+  & .resource-row .row-text { display: contents; }
+  & .resource-row > .icon { grid-area: 1 / 3; }
+  & .resource-row .resource-title { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  & .resource-row .resource-title strong { font-size: 15px; }
+  & .resource-row .resource-byline { max-width: 100%; line-height: 16px; }
+  & .resource-summary { grid-column: 1 / -1; flex-wrap: wrap; align-self: start; gap: 6px; }
+  & .resource-summary-description {
+    order: -1;
+    flex-basis: 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  & .resource-tag { padding: 1px 6px; border-radius: 4px; }
+  & .resource-meta {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  & .resource-compatibility { flex-basis: 100%; }
+  & .resource-meta > :last-child { margin-left: auto; }
+
+  @container catalog (max-width: 570px) {
+    & .catalog-toolbar > :is(.resource-form, .search) { flex: 1 0 calc(100% - 40px); }
+    & .resource-form .search { flex: 1; }
+  }
+  @container download (max-width: 800px) {
+    & .winui-download-nav { width: 108px; }
+    & .winui-download-nav :is(h2, .page-tab) { padding-inline: 10px; gap: 8px; }
+    & .catalog-open-row { padding-inline: 12px; column-gap: 10px; }
+  }
+}
+
+/* Details stay in the page scroller, including installation results and files. */
+.launcher[data-theme="winui"] .download-center {
+  & .back-link { min-height: 28px; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+  & .detail-heading { display: flex; align-items: center; gap: 16px; overflow-wrap: anywhere; }
+  & .detail-heading::before {
+    content: "\e7fc" / "";
+    display: grid;
+    place-items: center;
+    flex: 0 0 56px;
+    height: 56px;
+    border-radius: 8px;
+    color: var(--accent);
+    background: var(--subtle);
+    font: 400 30px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  }
+  & .loader-types { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  & .loader-type { min-height: 38px; padding-inline: 6px; }
+  & .loader-type[aria-pressed="true"] { outline-color: var(--theme-foreground); }
+  & .loader-version {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    color: var(--text);
+    font-size: 14px;
+  }
+  & .loader-version :is(.field, .download-select) { width: 100%; min-width: 0; max-width: none; }
+  & .download-select { overflow: hidden; text-overflow: ellipsis; }
+  & .detail-note { flex-wrap: wrap; }
+  & :is(.detail-note, .install-result, .progress-box span, .install-destination) { overflow-wrap: anywhere; }
+  & .detail-panel .settings-footer { background: var(--subtle); }
+  & .install-destination { flex: 1 1 200px; }
+  & :is(.settings-footer .primary, .resource-install-open) { min-width: 128px; }
+
+  & .resource-detail-heading { gap: 18px; }
+  & .resource-detail-heading .resource-icon { width: 80px; height: 80px; border-radius: 8px; }
+  & .resource-detail-heading .resource-title { flex-wrap: wrap; gap: 0 10px; }
+  & .resource-detail-heading h1 { white-space: normal; overflow-wrap: anywhere; }
+  & .resource-detail-heading .resource-byline { max-width: 100%; }
+  & .resource-versions { container: releases / inline-size; }
+  & .resource-versions-toolbar .download-select { max-width: 28%; }
+  & .resource-version-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 84px 56px 32px; gap: 8px; }
+  & .resource-version-popularity { display: block; }
+  & .resource-version-columns { padding-block: 8px; background: var(--subtle); font-size: 12px; }
+  & .resource-release-toggle { min-height: 36px; border-radius: 4px; }
+  & .resource-release-toggle::after {
+    content: "\e70d" / "";
+    color: var(--muted);
+    margin-left: auto;
+    font: 400 12px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  }
+  & .resource-release-toggle[aria-expanded="true"]::after { transform: rotate(180deg); }
+  & .resource-version-summary:has([aria-expanded="true"]) {
+    background: color-mix(in srgb, var(--accent) 10%, var(--card));
+    box-shadow: inset 3px 0 var(--accent);
+  }
+  & .resource-version-summary :is(strong, .resource-version-compatibility span) { font-size: 13px; }
+  & .resource-version-summary :is(small, time, .resource-version-popularity) { font-size: 12px; line-height: 16px; }
+  & .resource-sidebar { grid-template-columns: minmax(0, 1fr); }
+  & .resource-sidebar-panel :is(p, .resource-sidebar-link) { min-height: 28px; font-size: 13px; }
+
+  @container releases (max-width: 560px) {
+    & .resource-version-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 78px 32px; gap: 6px; }
+    & .resource-version-popularity { display: none; }
+    & .resource-versions-toolbar .download-select { max-width: 24%; }
+  }
+  @container download (max-width: 720px) {
+    & .resource-detail-layout { grid-template-columns: minmax(0, 1fr); }
+    & .resource-sidebar { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: start; }
+    & .loader-types { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
+  /* The shared .panel clips overflow. A long filename or validation message must
+     never put the submit button outside the reachable area of the dialog. */
+  & #resource-install-dialog {
+    overflow: auto;
+    max-height: calc(100dvh - 32px);
+    & > form { grid-template-columns: minmax(0, 1fr); }
+    & .field { min-width: 0; width: 100%; }
+    & header .icon-button { flex: none; }
+  }
+}
+
+@media (max-height: 560px) {
+  .launcher[data-theme="winui"] .page-body.download-center {
+    &:has(> .catalog) { row-gap: 10px; }
+    & .page-heading h1 { font-size: 24px; line-height: 32px; }
+    & .winui-download-nav { gap: 10px; }
+    & .winui-download-nav [role="group"] + [role="group"] { padding-top: 6px; }
+    & .winui-download-nav h2 { padding-block: 3px; }
+    & .winui-download-nav .page-tab { min-height: 34px; }
+    & :is(.catalog, .version-list) { gap: 8px; }
+    & .catalog-open-row { min-height: 68px; padding-block: 10px; row-gap: 6px; }
+    & .version-category-icon, & .resource-row .resource-icon { width: 36px; height: 36px; }
+    & .resource-summary { flex-wrap: nowrap; }
+    & .resource-summary-description { flex: 1; -webkit-line-clamp: 1; }
+    & .resource-meta { padding-top: 6px; }
+    & .back-link { margin-bottom: 6px; }
+    & :is(.detail-heading, .resource-detail-heading) { margin-bottom: 12px; }
+    & .resource-detail-heading .resource-icon { width: 60px; height: 60px; }
+    & :is(.detail-section, .detail-panel .settings-footer) { min-height: 0; padding: 12px 16px; }
+    & :is(.loader-types, .loader-version, .detail-note) { margin-top: 8px; }
+    & .install-instance-name { margin-top: 0; }
+    & .loader-type { min-height: 32px; }
+    & #resource-install-dialog > form { padding: 16px 20px 0; gap: 4px; }
+    & #resource-install-dialog > form > footer { margin: 10px -20px 0; padding: 12px 20px; }
+  }
+}

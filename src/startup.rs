@@ -533,6 +533,7 @@ mod tests {
         let settings: toml::Value =
             toml::from_str(&fs::read_to_string(&paths.settings).unwrap()).unwrap();
         assert_eq!(settings["startup_animation"].as_str(), Some("simple"));
+        assert_eq!(settings["theme"].as_str(), Some("classic"));
         assert!(matches!(animation, StartupAnimation::Full));
         assert!(matches!(
             preferences.startup_animation,

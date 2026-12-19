@@ -12,6 +12,7 @@ use crate::{
 
 const QQ_GROUP_URL: &str = "https://qm.qq.com/q/9zZDCedjt6";
 const GITHUB_URL: &str = "https://github.com/AkiShimo-Git/LCL";
+const AUTHOR_GITHUB_URL: &str = "https://github.com/AkibaCat";
 
 impl MorePage {
     fn label(self) -> &'static str {
@@ -27,7 +28,7 @@ pub(super) fn More(app: App) -> Element {
     let current = (app.more_page)();
     let subtitle = match current {
         MorePage::Tools => "文件下载、游戏实例目录与启动日志。",
-        MorePage::About => "查看启动器版本、运行信息和致谢项目。",
+        MorePage::About => "查看启动器版本、运行信息、作者和致谢项目。",
     };
     rsx! {
         style { {include_str!("../../assets/more.css")} }
@@ -44,6 +45,7 @@ pub(super) fn More(app: App) -> Element {
             MorePage::About => rsx! {
                 div { class: "more-content more-about-page",
                     About { app }
+                    Author { app }
                     Credits { app }
                 }
             },
@@ -179,7 +181,7 @@ fn About(app: App) -> Element {
             }
             div { class: "more-about-details",
                 dl {
-                    div { dt { "启动器版本" } dd { {env!("CARGO_PKG_VERSION")} } }
+                    div { dt { "启动器版本" } dd { {crate::launcher_update::CURRENT_ID} } }
                     div { dt { "运行平台" } dd { "Windows · {target}" } }
                 }
                 Button { r#type: "button", onclick: move |_| app.open_path(directory.clone(), false),
@@ -198,6 +200,24 @@ fn AboutLink(app: App, label: &'static str, url: &'static str, icon: &'static [u
             "aria-label": label, "data-tooltip": label, onclick: move |_| app.open_url(url.to_owned()),
             span { class: "more-about-link-icon", aria_hidden: true,
                 style: "--about-link-icon: url(data:image/svg+xml;base64,{svg})" }
+        }
+    }
+}
+
+#[component]
+fn Author(app: App) -> Element {
+    let avatar = use_hook(|| STANDARD.encode(include_bytes!("../../assets/credits/akibacat.webp")));
+    rsx! {
+        section { class: "more-credits-section", aria_labelledby: "more-author-title",
+            h2 { id: "more-author-title", "启动器作者" }
+            div { class: "panel more-author",
+                div { class: "row",
+                    img { class: "more-author-avatar", src: "data:image/webp;base64,{avatar}", alt: "" }
+                    div { class: "row-text", h3 { "AkibaCat" } }
+                    AboutLink { app, label: "打开 AkibaCat 的 GitHub 主页", url: AUTHOR_GITHUB_URL,
+                        icon: include_bytes!("../../assets/credits/github.svg") }
+                }
+            }
         }
     }
 }
